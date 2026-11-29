@@ -14,14 +14,19 @@ Porównania (ten sam portfel, ta sama wielkość pozycji, inny kierunek):
   - zawsze long:          sam dryf rynków („rynki średnio rosną”),
   - losowy kierunek:      co miesiąc moneta zamiast reguły, na prawdziwych wykresach (N_SIM razy),
   - wykresy z monety:     reguła TSMOM na wykresach, w których każdy dzień ma prawdziwą wielkość
-                          ruchu, a kierunek z monety (dryf zostaje) — ta sama kontrola co
-                          w event_study_trend.py. Odpowiada na pytanie: czy na wykresie bez pamięci
-                          reguła zarobiłaby tyle samo?
+                          ruchu, a kierunek z monety (dryf zostaje). Jeden rzut na dzień kalendarzowy,
+                          wspólny dla wszystkich rynków: zostają korelacje między rynkami (np. indeksy
+                          spadają razem), znika tylko pamięć cen. Odpowiada na pytanie: czy na wykresach
+                          bez pamięci, z tym samym dryfem, reguła zarobiłaby tyle samo?
+                          (Do 29.11.2026 rzut był osobny dla każdego rynku. To rozbijało korelacje:
+                          portfel z monety był sztucznie zdywersyfikowany, a jego Sharpe zawyżony,
+                          na sztucznych skorelowanych rynkach bez trendu mniej więcej dwukrotnie.)
 
 Uruchomienie (po event_study_trend.py --szeroki pliki z Yahoo są już na dysku):
     python analizy/tsmom.py
     python analizy/tsmom.py --sztuczne      # test bez danych
-Wyniki: nagrania/Trend/wyniki_tsmom/ (tsmom_podsumowanie.csv, tsmom_rynki.csv, tsmom_kapital.png).
+Wyniki: nagrania/Trend/wyniki_tsmom/ (tsmom_podsumowanie.csv, tsmom_rynki.csv, tsmom_kapital.png,
+tsmom_dwie_kontrole.png: wynik na tle obu kontroli, tsmom_grupy.png: grupy rynków na tle monety).
 """
 from __future__ import annotations
 
@@ -40,6 +45,9 @@ LOOKBACK = 12           # miesięcy
 VOL_TARGET = 0.40       # jak w artykule
 COM = 60                # środek masy EWMA zmienności (dni)
 MIN_MIESIECY = 24
+# Wspólne rzuty monetą: jeden na dzień kalendarzowy od KALENDARZ_OD, ten sam dla każdego rynku.
+KALENDARZ_OD = np.datetime64("1900-01-01")
+KALENDARZ_DNI = 50_000          # do 2036 roku
 OUT = ets.OUTPUT_DIR.parent / "wyniki_tsmom"
 
 
@@ -98,6 +106,8 @@ def main():
     out = OUT / "sztuczne" if synthetic else OUT
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(2012)
+    # (N_SIM, dni kalendarzowe) ±1 jako int8, ok. 50 MB
+    znaki = rng.choice(np.array([-1, 1], dtype=np.int8), size=(N_SIM, KALENDARZ_DNI))
 
     # sumy po rynkach dla każdego miesiąca kalendarzowego: prawdziwe, long, moneta-kierunek, moneta-wykres
     acc = {}
@@ -134,9 +144,13 @@ def main():
         # losowy kierunek co miesiąc (na prawdziwym wykresie)
         coin_dir = rng.choice([-1.0, 1.0], size=(N_SIM, len(lg))) * lg
         coin_dir[:, ~valid] = np.nan
-        # reguła na wykresach z monety: dzienne ruchy z losowym kierunkiem, dryf zostaje
+        # reguła na wykresach z monety: dzienne ruchy z losowym kierunkiem, dryf zostaje;
+        # rzut wspólny dla wszystkich rynków danego dnia (korelacje między rynkami zostają)
         mu = rd.mean()
-        flips = mu + rng.choice([-1.0, 1.0], size=(N_SIM, len(rd))) * (rd - mu)
+        dni = (r.index.values.astype("datetime64[D]") - KALENDARZ_OD).astype(np.int64)
+        if dni.min() < 0 or dni.max() >= KALENDARZ_DNI:
+            sys.exit(f"{name}: daty poza kalendarzem rzutów ({r.index[0]:%Y-%m-%d} – {r.index[-1]:%Y-%m-%d})")
+        flips = mu + znaki[:, dni] * (rd - mu)
         ts_coin, _ = pozycje(miesieczne(flips, codes), vol)
         ts_coin[:, ~valid] = np.nan
         lg_valid = np.where(valid, lg, np.nan)
@@ -199,6 +213,7 @@ def main():
     pd.DataFrame(rynki_rows).to_csv(out / "tsmom_rynki.csv", index=False)
     wykres(ts_p, portfel("Zawsze long")[0], portfel("Wykresy z monety"), out / "tsmom_kapital.png",
            len(grupa_of))
+    wykresy_sharpe(summary, grupa_of, out)
 
     print()
     with pd.option_context("display.width", 200, "display.max_columns", 20):
@@ -239,6 +254,51 @@ def wykres(ts: pd.Series, lg: pd.Series, coin: pd.DataFrame, path: Path, n_rynko
     ax.legend(loc="upper left", frameon=False, labelcolor=fg, fontsize=16)
     fig.savefig(path, facecolor=bg, bbox_inches="tight")
     plt.close(fig)
+
+
+def wykres_pasy(rows: pd.DataFrame, labels: list, path: Path, title: str, subtitle: str) -> None:
+    """Kropka = Sharpe reguły, szary pas = 95% kontroli, kreska = średnia kontroli
+    (ten sam układ co murphy_rynki_*.png z event_study_trend.py)."""
+    font = ets._body_font()
+    fig, ax = ets.plt.subplots(figsize=ets.SIZE, dpi=ets.DPI, facecolor=ets.BLACK)
+    fig.subplots_adjust(left=0.07, right=0.97, top=0.76, bottom=0.2)
+    ets._header(fig, title, subtitle)
+    ets._style(ax)
+    for i, (_, r) in enumerate(rows.iterrows()):
+        lo, hi, mid = r["kontrola_sharpe_pas_dol"], r["kontrola_sharpe_pas_gora"], r["kontrola_sharpe_srednia"]
+        ax.bar(i, hi - lo, bottom=lo, width=0.5, color=ets.GRAY, alpha=0.3)
+        ax.plot([i - 0.25, i + 0.25], [mid] * 2, color=ets.GRAY, linewidth=2)
+        color = ets.GREEN if r["sharpe"] > hi else ets.RED if r["sharpe"] < lo else ets.WHITE
+        ax.scatter(i, r["sharpe"], s=420, color=color, zorder=3)
+        ax.text(i + 0.1, r["sharpe"], f"{r['sharpe']:.2f}".replace(".", ","), color=color,
+                fontsize=22, fontfamily=font, va="center")
+    ax.set_xticks(range(len(rows)))
+    ax.set_xticklabels(labels, color=ets.WHITE, fontsize=16, fontfamily=font)
+    ax.axhline(0, color=ets.GRAY, linewidth=0.8, alpha=0.6)
+    ax.set_ylabel("Sharpe (zysk / ryzyko, rocznie)", color=ets.GRAY, fontsize=16, fontfamily=font)
+    ax.set_xlim(-0.6, len(rows) - 0.4)
+    fig.savefig(path, dpi=ets.DPI, facecolor=ets.BLACK)
+    ets.plt.close(fig)
+
+
+def wykresy_sharpe(summary: pd.DataFrame, grupa_of: dict, out: Path) -> None:
+    rynki = lambda n: ets.count_text(n, "rynek", "rynki", "rynków")  # noqa: E731
+    wszystkie = summary[summary["portfel"] == "Wszystkie rynki"].set_index("porownanie")
+    dwie = wszystkie.loc[["TSMOM vs losowy kierunek co miesiąc", "TSMOM vs wykresy z monety"]]
+    wykres_pasy(dwie, ["losowy kierunek co miesiąc\n(na prawdziwych wykresach)",
+                       "ta sama reguła na wykresach z monety\n(dryf zostaje, pamięci brak)"],
+                out / "tsmom_dwie_kontrole.png", "MOMENTUM 12 MIESIĘCY: CZY BIJE MONETĘ?",
+                f"Sharpe portfela, {rynki(len(grupa_of))} · szary pas = 95% wyników kontroli · "
+                "reguła z badań (Moskowitz, Ooi, Pedersen 2012)")
+    grupy = summary[(summary["porownanie"] == "TSMOM vs wykresy z monety")
+                    & (summary["portfel"] != "Wszystkie rynki")]
+    grupy = pd.concat([grupy, summary[(summary["portfel"] == "Wszystkie rynki")
+                                      & (summary["porownanie"] == "TSMOM vs wykresy z monety")]])
+    liczba = {f"{g} (razem)": sum(1 for v in grupa_of.values() if v == g) for g in set(grupa_of.values())}
+    liczba["Wszystkie rynki"] = len(grupa_of)
+    wykres_pasy(grupy, [f"{p}\n{rynki(liczba.get(p, 0))}" for p in grupy["portfel"]],
+                out / "tsmom_grupy.png", "MOMENTUM 12 MIESIĘCY: CZY BIJE MONETĘ?",
+                "Sharpe portfela · szary pas = 95% wykresów z monety (ten sam dryf, ta sama reguła)")
 
 
 if __name__ == "__main__":

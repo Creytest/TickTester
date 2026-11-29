@@ -100,6 +100,12 @@ from narzedzia.plansze_objasniajace.rynki_plansza import period_text, plansza as
 #                                 TP1 1R (50%) + TP2 1,5R (50%), po TP1 SL na wejściu, przerwa po 3 stratach; 15m/1h/4h
 #   "Grok_SMA_50_200_Cross"     — Grok, prompt „Jestem początkujący”: Golden / Death Cross SMA 50/200, SL mniejszy z 1,5 ATR
 #                                 i dołka / szczytu z 10 świec, TP 2 × SL, 1% ryzyka; 1D przez test_dzienny.py (AI: S&P 500)
+#   "Gemini_EMA_Pullback_RSI"   — Gemini, prompt „80% Win Rate”: close i EMA 20 nad EMA 200, w 4 świecach low ≤ EMA 20,
+#                                 świeca wzrostowa nad EMA 20, RSI 14 przecina 40 w górę (short 60 w dół); SL dołek 3 świec
+#                                 − 0,5 ATR, TP 0,6R, 8:00–18:00 PL, korpus ≤ 2,5 ATR, SL ≤ 25 pipsów (EURUSD); 15m/1h/4h (AI: EURUSD M15)
+#   "Gemini_EMA_50_200_Pullback" — Gemini, prompt „Jestem początkujący”: close i EMA 50 nad EMA 200, w 8 świecach low ≤ EMA 50,
+#                                 świeca wzrostowa zamyka się nad high ostatniej spadkowej; SL dalszy z dołka − 0,2 ATR
+#                                 i 1,5 ATR (pomiń > 2,5 ATR), TP 2R; 15m/1h/4h (AI: EURUSD, USDJPY, S&P 500, DAX — H4)
 #
 # ---------------- Strategie z książek (strategies/ksiazki) ----------------
 # Wszystkie naraz:

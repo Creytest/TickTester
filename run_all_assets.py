@@ -88,6 +88,13 @@ from narzedzia.plansze_objasniajace.rynki_plansza import period_text, plansza as
 #   "ChatGPT_EMA_TrendPullback" — ChatGPT, prompt „Jestem początkujący”: EMA 20 > 50, close > EMA 50, RSI > 50, świeca
 #                                 dotyka EMA 20 i zamyka się nad nią wzrostowo; SL 0,1 ATR za świecą, TP 2 × SL, 0,5% ryzyka;
 #                                 15m/1h/4h (AI: BTC/USDT 4H)
+#   Świece dzienne (D1) — narzedzia/test_dzienny.py, np.
+#   python narzedzia/test_dzienny.py --strategia Claude_RSI2_Connors --aktywa SPX XAUUSD BTCUSD
+#   "Claude_RSI2_Connors"       — Claude, prompt „80% Win Rate”: close > SMA 200 i RSI(2) < 5 → long; wyjście close > SMA 5
+#                                 albo < SMA 200, stop 3 × ATR, stop czasowy 7 dni, 1% ryzyka; 1D (AI: S&P 500)
+#   "Claude_RSI2_Connors_LongShort" — to samo z shortami (RSI(2) > 95 pod SMA 200), które AI „odradza”
+#   "Claude_Donchian_20_10"     — Claude, prompt „Jestem początkujący”: zamknięcie nad / pod kanałem Donchiana 20 i EMA 200,
+#                                 SL 2 × ATR, wyjście na kanale 10, 1% ryzyka; 1D (AI: S&P 500)
 #
 # ---------------- Strategie z książek (strategies/ksiazki) ----------------
 # Wszystkie naraz:

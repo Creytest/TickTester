@@ -26,6 +26,7 @@ ODCINEK_ZRODLA = {
     "tradingview_porownawcze": "TradingViewPorownawcze",
     "ksiazki": "Ksiazki",
     "youtube": "YouTube",
+    "ai": "AI",
 }
 
 # Strategie, które idą do innego odcinka niż ich folder, np. {"RSI_90": "RSI"}.

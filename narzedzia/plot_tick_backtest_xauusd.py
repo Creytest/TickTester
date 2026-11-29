@@ -274,14 +274,14 @@ def draw_stats(fig, stats: dict, left: float, right: float) -> None:
 
 
 # Podfoldery strategii według źródła.
-STRATEGY_SOURCES = ("tiktok", "reddit", "tradingview", "tradingview_porownawcze", "ksiazki", "youtube")
+STRATEGY_SOURCES = ("tiktok", "reddit", "tradingview", "tradingview_porownawcze", "ksiazki", "youtube", "ai")
 
 
 def load_strategy(name: str):
     """
     Moduł strategii po samej nazwie pliku, np. "RSI6_80_20".
     Szuka w strategies/tiktok, strategies/reddit, strategies/tradingview,
-    strategies/tradingview_porownawcze, strategies/ksiazki, strategies/youtube,
+    strategies/tradingview_porownawcze, strategies/ksiazki, strategies/youtube, strategies/ai,
     potem w strategies.
     Stare nazwy z przedrostkiem "tick_" też działają.
     """
@@ -451,7 +451,8 @@ def main(
         commission=COMMISSION[asset],
         slippage_ticks=SLIPPAGE_TICKS,
         tick_size=TICK_SIZE[asset],
-        risk_per_trade=RISK_PER_TRADE,
+        # Strategia może podać własne ryzyko (np. 0,5% od autora).
+        risk_per_trade=getattr(strategy_module, "RISK_PER_TRADE", RISK_PER_TRADE),
         # Świece rozgrzewki liczą wskaźniki, ale nie handlują.
         trade_start=start_time,
         opposite_signal=strategy_module.OPPOSITE_SIGNAL,
@@ -464,6 +465,9 @@ def main(
         tp_split=getattr(strategy_module, "TP_SPLIT", None),
         # Własne świece zamiast czasowych, np. cegły Renko.
         bar_builder=getattr(strategy_module, "BUILD_BARS", None),
+        # Limity dzienne, np. max 3 transakcje i koniec dnia po 2 stratach.
+        max_trades_per_day=getattr(strategy_module, "MAX_TRADES_PER_DAY", None),
+        max_losses_per_day=getattr(strategy_module, "MAX_LOSSES_PER_DAY", None),
     )
 
     bars_all = result["bars"].copy()

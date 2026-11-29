@@ -169,6 +169,8 @@ def run_backtest(
     bar_builder: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     max_trades_per_day: int | None = None,
     max_losses_per_day: int | None = None,
+    breakeven_after_tp1: bool = False,
+    max_losing_streak: int | None = None,
 ) -> dict:
     """
     Backtest strategii na tickach Bid/Ask.
@@ -247,6 +249,11 @@ def run_backtest(
     max_trades_per_day — najwięcej otwartych transakcji danego dnia,
     max_losses_per_day — po tylu stratnych transakcjach zamkniętych
     danego dnia nie otwieramy kolejnych do końca dnia. None: bez limitu.
+    max_losing_streak — po tylu pozycjach z rzędu zamkniętych na SL
+    przerwa do następnego dnia (licznik zaczyna się wtedy od zera).
+
+    breakeven_after_tp1 (z tp_split): po trafieniu TP1 pozostałe części
+    pozycji mają SL na cenie wejścia (wyjście z powodem "breakeven").
 
     Zamiast przechodzić w Pythonie przez każdy tick, silnik
     wyszukuje na tablicach numpy tylko ticki, na których coś
@@ -474,6 +481,27 @@ def run_backtest(
     # Liczba wejść danego dnia (max_trades_per_day).
     opened_per_day: dict = {}
 
+    # Seria strat (max_losing_streak): liczymy pozycje od trades[streak_from],
+    # przerwa do końca dnia pause_day.
+    streak_from = 0
+    pause_day = None
+
+    def losing_streak() -> tuple[int, pd.Timestamp | None]:
+        """Pozycje z rzędu (od końca) zamknięte na SL i dzień ostatniej."""
+        positions = {}
+        for trade in engine.trades[streak_from:]:
+            key = trade["entry_time"]
+            positions.setdefault(key, []).append(trade)
+        count, last_day = 0, None
+        for legs in reversed(list(positions.values())):
+            if all(leg["reason"] == "stop_loss" for leg in legs):
+                count += 1
+                if last_day is None:
+                    last_day = legs[-1]["exit_time"].normalize()
+            else:
+                break
+        return count, last_day
+
     # Częściowe wyjścia: (indeks ticku, powód, poziom TP) dla
     # każdej części pozycji, w kolejności TP1, TP2, TP3.
     leg_exits = []
@@ -659,6 +687,20 @@ def run_backtest(
                 if losses >= max_losses_per_day:
                     continue
 
+        # Po serii strat przerwa do następnego dnia.
+        if max_losing_streak is not None:
+            day = timestamp.normalize()
+            if pause_day is not None:
+                if day <= pause_day:
+                    continue
+                streak_from, pause_day = len(engine.trades), None
+            streak, last_day = losing_streak()
+            if streak >= max_losing_streak:
+                pause_day = last_day
+                if day <= pause_day:
+                    continue
+                streak_from, pause_day = len(engine.trades), None
+
         # Weryfikujemy SL i TP względem oczekiwanej ceny wejścia.
         if desired_side == "long":
             expected_entry = (
@@ -750,6 +792,23 @@ def run_backtest(
             for level in levels:
                 index, reason, _ = find_exit(desired_side, sl, level, i + 1)
                 leg_exits.append((index, reason, level))
+            if (
+                breakeven_after_tp1
+                and len(leg_exits) > 1
+                and leg_exits[0][1] == "take_profit"
+            ):
+                # Po TP1 reszta pozycji ze SL na cenie wejścia. Na ticku TP1
+                # cena jest za wejściem, więc SL działa od kolejnych ticków.
+                tp1_index = leg_exits[0][0]
+                entry = engine.position.entry_price
+                for k in range(1, len(leg_exits)):
+                    level = leg_exits[k][2]
+                    index, reason = _find_exit(
+                        desired_side, entry, level, bids, asks, tp1_index
+                    )
+                    if reason == "stop_loss":
+                        reason = "breakeven"
+                    leg_exits[k] = (index, reason, level)
             exit_index, exit_reason = leg_exits[0][0], leg_exits[0][1]
             exit_stop = None
         elif (

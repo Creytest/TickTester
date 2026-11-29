@@ -95,6 +95,11 @@ from narzedzia.plansze_objasniajace.rynki_plansza import period_text, plansza as
 #   "Claude_RSI2_Connors_LongShort" — to samo z shortami (RSI(2) > 95 pod SMA 200), które AI „odradza”
 #   "Claude_Donchian_20_10"     — Claude, prompt „Jestem początkujący”: zamknięcie nad / pod kanałem Donchiana 20 i EMA 200,
 #                                 SL 2 × ATR, wyjście na kanale 10, 1% ryzyka; 1D (AI: S&P 500)
+#   "Grok_SR_Bounce_RSI"        — Grok, prompt „80% Win Rate”: odbicie od wsparcia / oporu (≥ 2 pivoty 3/3 w 0,25 ATR
+#                                 w 100 świecach), RSI 14 ≤ 30 / ≥ 70, pin bar albo engulfing; SL 1 ATR za świecą,
+#                                 TP1 1R (50%) + TP2 1,5R (50%), po TP1 SL na wejściu, przerwa po 3 stratach; 15m/1h/4h
+#   "Grok_SMA_50_200_Cross"     — Grok, prompt „Jestem początkujący”: Golden / Death Cross SMA 50/200, SL mniejszy z 1,5 ATR
+#                                 i dołka / szczytu z 10 świec, TP 2 × SL, 1% ryzyka; 1D przez test_dzienny.py (AI: S&P 500)
 #
 # ---------------- Strategie z książek (strategies/ksiazki) ----------------
 # Wszystkie naraz:

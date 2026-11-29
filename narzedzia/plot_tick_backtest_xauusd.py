@@ -468,6 +468,9 @@ def main(
         # Limity dzienne, np. max 3 transakcje i koniec dnia po 2 stratach.
         max_trades_per_day=getattr(strategy_module, "MAX_TRADES_PER_DAY", None),
         max_losses_per_day=getattr(strategy_module, "MAX_LOSSES_PER_DAY", None),
+        # Po TP1 reszta pozycji ze SL na wejściu; przerwa po serii strat.
+        breakeven_after_tp1=getattr(strategy_module, "BREAKEVEN_AFTER_TP1", False),
+        max_losing_streak=getattr(strategy_module, "MAX_LOSING_STREAK", None),
     )
 
     bars_all = result["bars"].copy()

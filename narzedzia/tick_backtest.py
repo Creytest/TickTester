@@ -167,6 +167,8 @@ def run_backtest(
     max_entries: int = 1,
     tp_split: tuple | None = None,
     bar_builder: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    max_trades_per_day: int | None = None,
+    max_losses_per_day: int | None = None,
 ) -> dict:
     """
     Backtest strategii na tickach Bid/Ask.
@@ -240,6 +242,11 @@ def run_backtest(
     close_time: chwilę zamknięcia; sygnał wykonuje się na pierwszym
     ticku od tej chwili. timeframe służy wtedy tylko do krzywej
     kapitału.
+
+    Limity dzienne (dzień kalendarzowy w czasie danych):
+    max_trades_per_day — najwięcej otwartych transakcji danego dnia,
+    max_losses_per_day — po tylu stratnych transakcjach zamkniętych
+    danego dnia nie otwieramy kolejnych do końca dnia. None: bez limitu.
 
     Zamiast przechodzić w Pythonie przez każdy tick, silnik
     wyszukuje na tablicach numpy tylko ticki, na których coś
@@ -464,6 +471,9 @@ def run_backtest(
     # Wyjście na końcu danych zapisujemy jako n_ticks.
     trade_spans = []
 
+    # Liczba wejść danego dnia (max_trades_per_day).
+    opened_per_day: dict = {}
+
     # Częściowe wyjścia: (indeks ticku, powód, poziom TP) dla
     # każdej części pozycji, w kolejności TP1, TP2, TP3.
     leg_exits = []
@@ -631,6 +641,24 @@ def run_backtest(
 
         timestamp, bid, ask = tick_at(i)
 
+        # Limity dzienne: liczba wejść i liczba strat tego dnia.
+        if max_trades_per_day is not None or max_losses_per_day is not None:
+            day = timestamp.normalize()
+            if (
+                max_trades_per_day is not None
+                and opened_per_day.get(day, 0) >= max_trades_per_day
+            ):
+                continue
+            if max_losses_per_day is not None:
+                losses = sum(
+                    1
+                    for trade in engine.trades
+                    if trade["exit_time"].normalize() == day
+                    and trade["net_pnl"] < 0
+                )
+                if losses >= max_losses_per_day:
+                    continue
+
         # Weryfikujemy SL i TP względem oczekiwanej ceny wejścia.
         if desired_side == "long":
             expected_entry = (
@@ -695,6 +723,10 @@ def run_backtest(
             else [tp]
         )
         fractions = tp_split if split else (1.0,)
+
+        if max_trades_per_day is not None:
+            day = timestamp.normalize()
+            opened_per_day[day] = opened_per_day.get(day, 0) + 1
 
         engine.open_position(
             side=desired_side,

@@ -79,6 +79,16 @@ from narzedzia.plansze_objasniajace.rynki_plansza import period_text, plansza as
 #                                 MACD 12/26/9 przecina sygnał w górę pod zerem + close nad EMA 200 → long (short lustrzanie),
 #                                 SL na EMA 200, TP 1,5 × SL, 1% ryzyka, 15m/1h/4h (wersja podstawowa, bez S/R „na oko”)
 #
+# ---------------- Strategie od AI (strategies/ai) ----------------
+# Wszystkie naraz:
+# STRATEGY = ["ChatGPT_LiquiditySweep", "ChatGPT_EMA_TrendPullback"]
+#   "ChatGPT_LiquiditySweep"    — ChatGPT, prompt „80% Win Rate”: sweep min/max z 12 świec + zamknięcie z powrotem,
+#                                 EMA 50/200, RSI 14 w 45–65 (short 35–55), SL 0,1 ATR za świecą, TP 1:1, 0,5% ryzyka,
+#                                 8:00–17:00 czasu PL, max 3 transakcje / 2 straty dziennie; 5m (AI: XAUUSD M5) + 15m/1h/4h
+#   "ChatGPT_EMA_TrendPullback" — ChatGPT, prompt „Jestem początkujący”: EMA 20 > 50, close > EMA 50, RSI > 50, świeca
+#                                 dotyka EMA 20 i zamyka się nad nią wzrostowo; SL 0,1 ATR za świecą, TP 2 × SL, 0,5% ryzyka;
+#                                 15m/1h/4h (AI: BTC/USDT 4H)
+#
 # ---------------- Strategie z książek (strategies/ksiazki) ----------------
 # Wszystkie naraz:
 # STRATEGY = ["ConnorsCumulativeRSI", "ConnorsCumulativeRSI_50", "ConnorsCumulativeRSI_Control",

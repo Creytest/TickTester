@@ -193,9 +193,13 @@ def main():
                "miesiace_na_plusie_pct": round((real.dropna() > 0).mean() * 100, 1)}
         if sims is not None:
             sh = (sims.mean() / sims.std() * np.sqrt(12)).to_numpy()
+            vol = st["zmiennosc_pct"]      # kontrola przeliczona na zysk roczny przy ryzyku reguły
             row.update({"kontrola_sharpe_srednia": round(np.mean(sh), 3),
                         "kontrola_sharpe_pas_dol": round(np.percentile(sh, 2.5), 3),
                         "kontrola_sharpe_pas_gora": round(np.percentile(sh, 97.5), 3),
+                        "kontrola_zwrot_przy_tym_ryzyku_pct": round(np.mean(sh) * vol, 2),
+                        "kontrola_zwrot_pas_dol_pct": round(np.percentile(sh, 2.5) * vol, 2),
+                        "kontrola_zwrot_pas_gora_pct": round(np.percentile(sh, 97.5) * vol, 2),
                         "p": round((np.sum(sh >= st["sharpe"]) + 1) / (len(sh) + 1), 4)})
         rows.append(row)
 
@@ -257,25 +261,27 @@ def wykres(ts: pd.Series, lg: pd.Series, coin: pd.DataFrame, path: Path, n_rynko
 
 
 def wykres_pasy(rows: pd.DataFrame, labels: list, path: Path, title: str, subtitle: str) -> None:
-    """Kropka = Sharpe reguły, szary pas = 95% kontroli, kreska = średnia kontroli
-    (ten sam układ co murphy_rynki_*.png z event_study_trend.py)."""
+    """Kropka = zysk roczny reguły, szary pas = 95% kontroli, kreska = średnia kontroli.
+    Kontrola przeliczona na zysk przy tym samym ryzyku co reguła (Sharpe × zmienność reguły),
+    żeby w filmie mówić „% rocznie”, a nie „Sharpe”. Układ jak murphy_rynki_*.png."""
     font = ets._body_font()
     fig, ax = ets.plt.subplots(figsize=ets.SIZE, dpi=ets.DPI, facecolor=ets.BLACK)
     fig.subplots_adjust(left=0.07, right=0.97, top=0.76, bottom=0.2)
     ets._header(fig, title, subtitle)
     ets._style(ax)
     for i, (_, r) in enumerate(rows.iterrows()):
-        lo, hi, mid = r["kontrola_sharpe_pas_dol"], r["kontrola_sharpe_pas_gora"], r["kontrola_sharpe_srednia"]
+        lo, hi = r["kontrola_zwrot_pas_dol_pct"], r["kontrola_zwrot_pas_gora_pct"]
+        mid, val = r["kontrola_zwrot_przy_tym_ryzyku_pct"], r["zwrot_roczny_pct"]
         ax.bar(i, hi - lo, bottom=lo, width=0.5, color=ets.GRAY, alpha=0.3)
         ax.plot([i - 0.25, i + 0.25], [mid] * 2, color=ets.GRAY, linewidth=2)
-        color = ets.GREEN if r["sharpe"] > hi else ets.RED if r["sharpe"] < lo else ets.WHITE
-        ax.scatter(i, r["sharpe"], s=420, color=color, zorder=3)
-        ax.text(i + 0.1, r["sharpe"], f"{r['sharpe']:.2f}".replace(".", ","), color=color,
+        color = ets.GREEN if val > hi else ets.RED if val < lo else ets.WHITE
+        ax.scatter(i, val, s=420, color=color, zorder=3)
+        ax.text(i + 0.1, val, f"{val:.1f}%".replace(".", ","), color=color,
                 fontsize=22, fontfamily=font, va="center")
     ax.set_xticks(range(len(rows)))
     ax.set_xticklabels(labels, color=ets.WHITE, fontsize=16, fontfamily=font)
     ax.axhline(0, color=ets.GRAY, linewidth=0.8, alpha=0.6)
-    ax.set_ylabel("Sharpe (zysk / ryzyko, rocznie)", color=ets.GRAY, fontsize=16, fontfamily=font)
+    ax.set_ylabel("zysk roczny przy tym samym ryzyku, %", color=ets.GRAY, fontsize=16, fontfamily=font)
     ax.set_xlim(-0.6, len(rows) - 0.4)
     fig.savefig(path, dpi=ets.DPI, facecolor=ets.BLACK)
     ets.plt.close(fig)
@@ -288,7 +294,7 @@ def wykresy_sharpe(summary: pd.DataFrame, grupa_of: dict, out: Path) -> None:
     wykres_pasy(dwie, ["losowy kierunek co miesiąc\n(na prawdziwych wykresach)",
                        "ta sama reguła na wykresach z monety\n(dryf zostaje, pamięci brak)"],
                 out / "tsmom_dwie_kontrole.png", "MOMENTUM 12 MIESIĘCY: CZY BIJE MONETĘ?",
-                f"Sharpe portfela, {rynki(len(grupa_of))} · szary pas = 95% wyników kontroli · "
+                f"portfel {rynki(len(grupa_of))}, bez kosztów · szary pas = 95% wyników kontroli · "
                 "reguła z badań (Moskowitz, Ooi, Pedersen 2012)")
     grupy = summary[(summary["porownanie"] == "TSMOM vs wykresy z monety")
                     & (summary["portfel"] != "Wszystkie rynki")]
@@ -298,7 +304,7 @@ def wykresy_sharpe(summary: pd.DataFrame, grupa_of: dict, out: Path) -> None:
     liczba["Wszystkie rynki"] = len(grupa_of)
     wykres_pasy(grupy, [f"{p}\n{rynki(liczba.get(p, 0))}" for p in grupy["portfel"]],
                 out / "tsmom_grupy.png", "MOMENTUM 12 MIESIĘCY: CZY BIJE MONETĘ?",
-                "Sharpe portfela · szary pas = 95% wykresów z monety (ten sam dryf, ta sama reguła)")
+                "bez kosztów · szary pas = 95% wykresów z monety (ten sam dryf, ta sama reguła)")
 
 
 if __name__ == "__main__":

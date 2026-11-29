@@ -1,0 +1,1975 @@
+"""Animacje do odcinka „Czy trend istnieje?” pod skrypt v2 (29.11.2026).
+
+Każda animacja to osobny MP4 1920×1080, 30 kl./s (BT.709), a obok PNG z ostatnią klatką pod tą samą nazwą.
+Numer przed nazwą to segment skryptu (0 cold open … 6 zakończenie), więc pliki leżą w kolejności odcinka.
+Lista z miejscem w skrypcie i potrzebnymi danymi: --lista.
+
+Użycie:
+    python narzedzia/plansze_objasniajace/trend_animacje.py              # wszystko, do czego są dane
+    python narzedzia/plansze_objasniajace/trend_animacje.py 2_02 4_09    # tylko wybrane (początek nazwy)
+    python narzedzia/plansze_objasniajace/trend_animacje.py --lista
+    python narzedzia/plansze_objasniajace/trend_animacje.py --sztuczne   # podgląd na wymyślonych danych
+    python narzedzia/plansze_objasniajace/trend_animacje.py --png        # tylko ostatnie klatki, bez wideo
+Zapis: nagrania/Trend/wyniki_animacje_odcinka/ (z --sztuczne: podfolder sztuczne/). Ponowne uruchomienie
+nadpisuje pliki pod tymi samymi nazwami, więc ścieżki w montażu zostają.
+Animacje do nakładania na inne ujęcie (oznaczone „alfa” w --lista) mają też <nazwa>_alfa.mov
+(ProRes 4444 z przezroczystym tłem) i <nazwa>_alfa.png.
+
+Skąd liczby (bez pliku animacja jest pomijana z komunikatem POMINIĘTO):
+    nagrania/Trend/wyniki_event_study/summary.csv           python analizy/event_study_trend.py
+    nagrania/Trend/wyniki_event_study_szeroki/summary.csv   python analizy/event_study_trend.py --szeroki
+    nagrania/Trend/wyniki_tsmom/tsmom_*.csv                 python analizy/tsmom.py (po 29.11, z tsmom_kapital.csv)
+    nagrania/Trend/moneta/okres.json, rzuty.txt             moneta_wykres.py losuj, rzuty na kamerę, moneta_wykres.py rzuty OORR…
+Animacje oznaczone „ilustracja” nie pokazują wyników badań (schody to symulacja, reguły na wymyślonych wykresach).
+Wideo wymaga ffmpeg: w PATH albo `pip install imageio-ffmpeg`.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from collections import namedtuple
+from pathlib import Path
+
+ARGV = sys.argv[1:]
+sys.argv = sys.argv[:1]      # tiktok_plansze czyta sys.argv[1] przy imporcie (folder zapisu)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import matplotlib  # noqa: E402
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.animation import FFMpegWriter  # noqa: E402
+from matplotlib.collections import LineCollection  # noqa: E402
+from matplotlib.colors import to_rgb, to_rgba  # noqa: E402
+from matplotlib.patches import Ellipse, FancyBboxPatch, Polygon, Rectangle  # noqa: E402
+
+from tiktok_plansze import BG, FG, GREEN, RED, GREY, DIM, PANEL, YELLOW, TITLE_FONT, rsi  # noqa: E402
+import moneta_wykres as mw  # noqa: E402
+from narzedzia.plansze import count_text  # noqa: E402
+from analizy import event_study_trend as ets  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+TREND = ROOT / "nagrania" / "Trend"
+OUT = TREND / "wyniki_animacje_odcinka"
+SUMMARY_5 = TREND / "wyniki_event_study" / "summary.csv"
+SUMMARY_SZ = TREND / "wyniki_event_study_szeroki" / "summary.csv"
+TSMOM_DIR = TREND / "wyniki_tsmom"
+FPS = 30
+W, H = 16.0, 9.0                  # współrzędne sceny (16:9)
+PX = 1920 / W                     # pikseli na jednostkę sceny
+PT = 86.4                         # punktów czcionki na jednostkę sceny
+# RGB → YUV wg BT.709 i oznaczenie pliku jako BT.709. Bez tego ffmpeg liczy BT.601,
+# a DaVinci/odtwarzacze czytają HD jako BT.709 — czerwony #FF3B30 robi się pomarańczowy.
+YUV_BT709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-pix_fmt", "yuv420p",
+             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+ALFA_PRORES = ["-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vf", "scale=out_color_matrix=bt709:out_range=tv",
+               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+INF = float("inf")
+STOPIEN = ets.MAIN_DEGREE
+POOLED = ets.POOLED_NAME
+ZLOTO_5 = "XAUUSD"                # nazwa złota w badaniu na 5 rynkach
+# porównania w tsmom_podsumowanie.csv (analizy/tsmom.py)
+TS_REGULA, TS_LONG = "TSMOM (reguła z artykułu)", "Zawsze long (sam dryf)"
+TS_LOSOWY, TS_MONETA = "TSMOM vs losowy kierunek co miesiąc", "TSMOM vs wykresy z monety"
+DEFINICJE = [   # klucz w summary.csv, tytuł karty, podpis
+    ("donchian", "NAJWYŻEJ OD 4 TYGODNI", "reguła 4 tygodni (Donchian)"),
+    ("sma", "NAD ŚREDNIĄ Z 200 DNI", "cena nad SMA 200"),
+    ("momentum", "WYŻEJ NIŻ ROK TEMU", "momentum 12 miesięcy"),
+]
+RUNDY = ["ZŁOTO", "„JEDEN RYNEK TO ZA MAŁO”", "„ZŁA DEFINICJA TRENDU”", "„FUNDUSZE NA TYM ZARABIAJĄ”"]
+WERDYKT = {1: ("WYGRANA TRENDU", GREEN), 0: ("REMIS", GREY), -1: ("WYGRANA MONETY", RED)}
+STEMPEL = {1: ("NAD PASEM", GREEN), 0: ("W PASIE", GREY), -1: ("POD PASEM", RED)}
+KROPKA = {1: GREEN, 0: FG, -1: RED}
+RADY = [
+    ("PORÓWNAJ Z LOSOWYMI WEJŚCIAMI",
+     "Ten sam rynek, ten sam stop loss i take profit, tylko dzień wejścia losowy."),
+    ("SPRAWDŹ DRUGĄ STRONĘ",
+     "Odwróć kierunek albo weź rynek bez schodów, na przykład EUR/USD."),
+    ("NIE OPIERAJ ANALIZY NA SAMYM KIERUNKU TRENDU",
+     "Na jednym wykresie jego przewagi nie odróżnisz od szczęścia."),
+]
+SZTUCZNE = False
+VIDEO = True
+
+
+class Brak(Exception):
+    """Brak danych do animacji: animacja jest pomijana z komunikatem."""
+
+
+# ============================================================
+# DROBIAZGI
+# ============================================================
+
+def pl(x: float, d: int = 1) -> str:
+    """Liczba z przecinkiem i prawdziwym minusem: -3.39 → „−3,4”."""
+    s = f"{abs(x):.{d}f}".replace(".", ",")
+    return "−" + s if x < 0 and s.strip("0,") else s
+
+
+def znak(x: float, d: int = 1) -> str:
+    return ("+" if x >= 0 else "") + pl(x, d)
+
+
+def proc0(x: float) -> str:
+    """Procent zaokrąglony do całości (połówki w górę, jak w narracji: 54,7 → 55%)."""
+    return f"{int(np.floor(x + 0.5))}%"
+
+
+def lin(t: float, t0: float, t1: float) -> float:
+    """Postęp 0..1 w stałym tempie (linie i liczniki)."""
+    if t < t0:
+        return 0.0
+    if t >= t1:
+        return 1.0
+    return (t - t0) / (t1 - t0)
+
+
+def gladko(t: float, t0: float, t1: float) -> float:
+    """Postęp 0..1 z łagodnym startem i końcem (pojawianie się, przesunięcia)."""
+    u = lin(t, t0, t1)
+    return u * u * (3 - 2 * u)
+
+
+def mix(c1, c2, u: float):
+    a, b = np.array(to_rgb(c1)), np.array(to_rgb(c2))
+    return tuple(a + (b - a) * u)
+
+
+def rel(path: Path) -> str:
+    try:
+        return str(path.relative_to(ROOT)).replace("\\", "/")
+    except ValueError:
+        return str(path)
+
+
+# ============================================================
+# SCENA I RYSOWANIE
+# ============================================================
+
+class Scena:
+    def __init__(self, dane: bool = False):
+        self.fig = plt.figure(figsize=(19.2, 10.8), dpi=100)
+        self.fig.patch.set_facecolor(BG)
+        self.ax = self.fig.add_axes([0, 0, 1, 1])
+        self.ax.set_xlim(0, W)
+        self.ax.set_ylim(0, H)
+        self.ax.axis("off")
+        self._r = self.fig.canvas.get_renderer()
+        self._szer: dict = {}
+        if dane and SZTUCZNE:
+            self.tekst(W - 0.25, 0.2, "PODGLĄD NA WYMYŚLONYCH DANYCH", 16, YELLOW, "Inter", ha="right", zorder=50)
+
+    def szer(self, s: str, size: float, font: str = TITLE_FONT, weight: str = "normal") -> float:
+        """Szerokość napisu w jednostkach sceny (spacje na końcu też się liczą)."""
+        key = (s, size, font, weight)
+        if key not in self._szer:
+            if not s:
+                self._szer[key] = 0.0
+            else:
+                t = self.ax.text(0, 0, s, fontsize=size, fontfamily=font, fontweight=weight)
+                self._szer[key] = t.get_window_extent(self._r).width / PX
+                t.remove()
+        return self._szer[key]
+
+    def tekst(self, x, y, s, size, color=FG, font=TITLE_FONT, weight="normal", ha="center", va="center",
+              alpha=1.0, **kw):
+        return self.ax.text(x, y, s, fontsize=size, color=color, fontfamily=font, fontweight=weight,
+                            ha=ha, va=va, alpha=alpha, **kw)
+
+    def dopasuj(self, s, size, max_w, font=TITLE_FONT, weight="normal") -> float:
+        """Rozmiar czcionki, przy którym napis mieści się w max_w."""
+        w = self.szer(s, size, font, weight)
+        return size if w <= max_w else size * max_w / w
+
+    def panel(self, x, y, w, h, color=PANEL, alpha=1.0, r=0.18, ec="none", lw=0, zorder=0):
+        p = FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={r}", fc=color, ec=ec, lw=lw,
+                           alpha=alpha, zorder=zorder)
+        self.ax.add_patch(p)
+        return p
+
+
+class Napis:
+    """Linijka pisana literka po literce, części mogą mieć różne kolory.
+    Pozycje liczone z pełnej szerokości, więc litery nie przesuwają się w trakcie pisania."""
+
+    def __init__(self, sc: Scena, x, y, czesci, size, font=TITLE_FONT, weight="normal", ha="center"):
+        if isinstance(czesci, str):
+            czesci = [(czesci, FG)]
+        self.sc, self.size, self.font, self.weight, self.y = sc, size, font, weight, y
+        self.full = "".join(s for s, _ in czesci)
+        self.w = sc.szer(self.full, size, font, weight)
+        self.x0 = x - self.w / 2 if ha == "center" else x if ha == "left" else x - self.w
+        self.parts = []
+        off = 0
+        for s, col in czesci:
+            xs = self.x0 + sc.szer(self.full[:off], size, font, weight)
+            self.parts.append((sc.tekst(xs, y, "", size, col, font, weight, ha="left", va="baseline"), s, off))
+            off += len(s)
+        self.n = off
+
+    def pokaz(self, k: int, alpha: float = 1.0) -> None:
+        for t, s, off in self.parts:
+            t.set_text(s[:max(0, min(len(s), k - off))])
+            t.set_alpha(alpha)
+
+    def pisz(self, t: float, t0: float, cps: float = 20.0, alpha: float = 1.0) -> int:
+        k = 0 if t < t0 else min(self.n, int((t - t0) * cps) + 1)
+        self.pokaz(k, alpha)
+        return k
+
+    def koniec(self, t0: float, cps: float = 20.0) -> float:
+        return t0 + self.n / cps
+
+    def x_po(self, k: int) -> float:
+        return self.x0 + self.sc.szer(self.full[:k], self.size, self.font, self.weight)
+
+    def kolor(self, col) -> None:
+        for t, _, _ in self.parts:
+            t.set_color(col)
+
+
+class Kursor:
+    """Migający kursor za pisanym tekstem."""
+
+    def __init__(self, sc: Scena, size: float, color=GREEN):
+        self.r = Rectangle((0, 0), 0.08, size / PT * 0.74, color=color, zorder=5, visible=False)
+        sc.ax.add_patch(self.r)
+
+    def ustaw(self, t: float, napis: Napis | None, k: int = 0, pisze: bool = False) -> None:
+        if napis is None:
+            self.r.set_visible(False)
+            return
+        self.r.set_xy((napis.x_po(k) + 0.05, napis.y))
+        self.r.set_visible(pisze or (t * 1.6) % 1 < 0.55)
+
+
+class Pieczatka:
+    """Napis w ramce, który „przybija się” do ekranu (W PASIE, REMIS…)."""
+
+    def __init__(self, sc: Scena, x, y, s, color, size=28, ha="center", lw=3.5):
+        self.size = size
+        self.t = sc.tekst(x, y, s, size, color, ha=ha, zorder=8,
+                          bbox=dict(boxstyle="round,pad=0.38", fc="none", ec=color, lw=lw))
+        self.ustaw(0.0)
+
+    def ustaw(self, u: float) -> None:
+        self.t.set_visible(u > 0)
+        self.t.set_alpha(u)
+        self.t.get_bbox_patch().set_alpha(u)
+        self.t.set_fontsize(self.size * (1 + 0.6 * (1 - u) ** 2))
+
+    def pokaz(self, t: float, t0: float, dur: float = 0.28) -> None:
+        self.ustaw(lin(t, t0, t0 + dur))
+
+
+class Wynik:
+    """Wynik trendu na tle kontroli z monety: średnia i pas 95%."""
+
+    def __init__(self, wynik, srodek, dol, gora, n=0):
+        vals = [float(v) for v in (wynik, srodek, dol, gora)]
+        if any(np.isnan(vals)):
+            raise Brak("w wierszu brakuje wyniku albo pasa monety")
+        self.wynik, self.srodek, self.dol, self.gora = vals
+        self.n = int(n) if n == n else 0
+
+    @property
+    def stan(self) -> int:
+        return 1 if self.wynik > self.gora else -1 if self.wynik < self.dol else 0
+
+
+class OsWyniku:
+    """Oś procentów z pasem monety, kreską średniej monety i kropką wyniku trendu (jeden rząd)."""
+
+    def __init__(self, sc: Scena, y, zakres, x0, x1, w: Wynik, krok=10, opis="koncowki", fmt=proc0,
+                 stempel_x=None, moneta_txt=True, size_val=34):
+        ax = sc.ax
+        lo, hi = zakres
+        self.fx = lambda p: x0 + (x1 - x0) * (p - lo) / (hi - lo)
+        self.y, self.w = y, w
+        self.os = [ax.plot([x0, x1], [y, y], color=DIM, lw=2.5, solid_capstyle="round")[0]]
+        kreski = np.arange(krok * np.ceil(lo / krok), hi + 0.01, krok)
+        for p in kreski:
+            self.os.append(ax.plot([self.fx(p)] * 2, [y - 0.09, y + 0.09], color=DIM, lw=2.5)[0])
+            if opis == "wszystkie" or (opis == "koncowki" and p in (kreski[0], kreski[-1])):
+                self.os.append(sc.tekst(self.fx(p), y - 0.4, f"{p:.0f}%", 18, GREY, "Inter"))
+        self.band = Rectangle((self.fx(w.dol), y - 0.26), self.fx(w.gora) - self.fx(w.dol), 0.52,
+                              color=GREY, alpha=0, lw=0, zorder=2)
+        ax.add_patch(self.band)
+        self.mid, = ax.plot([self.fx(w.srodek)] * 2, [y - 0.26, y + 0.26], color=FG, lw=2.5, alpha=0, zorder=3)
+        self.mid_txt = sc.tekst(self.fx(w.srodek), y - 0.48, f"moneta {fmt(w.srodek)}", 18, GREY, "Inter",
+                                va="top", alpha=0) if moneta_txt else None
+        col = KROPKA[w.stan]
+        self.dot, = ax.plot([], [], "o", ms=24, color=col, mec=BG, mew=2.5, zorder=5)
+        self.val = sc.tekst(self.fx(w.wynik), y + 0.6, fmt(w.wynik), size_val, col, alpha=0, zorder=6)
+        s, c = STEMPEL[w.stan]
+        self.stamp = Pieczatka(sc, stempel_x if stempel_x is not None else x1 - 0.9, y + 0.72, s, c, 24)
+
+    def update(self, t, t_os, t_pas, t_kropka, t_stempel) -> None:
+        a = gladko(t, t_os, t_os + 0.4)
+        for e in self.os:
+            e.set_alpha(a)
+        b = gladko(t, t_pas, t_pas + 0.5)
+        self.band.set_alpha(0.38 * b)
+        self.mid.set_alpha(0.9 * b)
+        if self.mid_txt is not None:
+            self.mid_txt.set_alpha(b)
+        c = lin(t, t_kropka, t_kropka + 0.35)
+        if c > 0:
+            self.dot.set_data([self.fx(self.w.wynik)], [self.y + 1.0 * (1 - c) ** 2])
+            self.dot.set_alpha(min(1.0, 2 * c))
+        else:
+            self.dot.set_data([], [])
+        self.val.set_alpha(gladko(t, t_kropka + 0.2, t_kropka + 0.5))
+        self.stamp.pokaz(t, t_stempel)
+
+
+def zakres_pct(*wartosci, min_lo=40.0, min_hi=60.0, krok=5.0, zapas=2.0):
+    lo = min(min_lo, krok * np.floor((min(wartosci) - zapas) / krok))
+    hi = max(min_hi, krok * np.ceil((max(wartosci) + zapas) / krok))
+    return lo, hi
+
+
+def zawijaj(sc: Scena, tekst: str, size, max_w, font=TITLE_FONT, weight="normal") -> list:
+    lines, cur = [], ""
+    for word in tekst.split():
+        cand = f"{cur} {word}".strip()
+        if cur and sc.szer(cand, size, font, weight) > max_w:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = cand
+    return lines + [cur]
+
+
+class Linia:
+    """Linia rysowana od lewej do prawej w stałym tempie (z częścią odcinka między punktami)."""
+
+    def __init__(self, ax, xs, ys, **kw):
+        self.xs, self.ys = np.asarray(xs, float), np.asarray(ys, float)
+        self.ln, = ax.plot([], [], solid_capstyle="round", solid_joinstyle="round", **kw)
+
+    def do(self, u: float) -> tuple:
+        """Rysuje ułamek u linii, zwraca punkt końcowy."""
+        n = len(self.xs)
+        f = u * (n - 1)
+        i = int(np.floor(f))
+        if u <= 0:
+            self.ln.set_data([], [])
+            return self.xs[0], self.ys[0]
+        if i >= n - 1:
+            self.ln.set_data(self.xs, self.ys)
+            return self.xs[-1], self.ys[-1]
+        r = f - i
+        xe = self.xs[i] + (self.xs[i + 1] - self.xs[i]) * r
+        ye = self.ys[i] + (self.ys[i + 1] - self.ys[i]) * r
+        self.ln.set_data(np.r_[self.xs[:i + 1], xe], np.r_[self.ys[:i + 1], ye])
+        return xe, ye
+
+
+class Moneta:
+    """Moneta: kontur przed rzutem, obrót w powietrzu, potem orzeł (zielony, O) albo reszka (czerwona, R)."""
+
+    def __init__(self, ax, x, y, r, wynik, litera=True, size=30, obroty=5):
+        self.x, self.y, self.r, self.obroty = x, y, r, obroty
+        self.kol = GREEN if wynik == "O" else RED
+        self.inny = RED if wynik == "O" else GREEN
+        self.e = Ellipse((x, y), 2 * r, 2 * r, fc="none", ec=DIM, lw=2.5, zorder=4)
+        ax.add_patch(self.e)
+        self.txt = ax.text(x, y, wynik if litera else "", color=BG, fontsize=size, fontfamily=TITLE_FONT,
+                           ha="center", va="center", zorder=5, alpha=0)
+
+    def update(self, t, t0, dur=0.5, wysokosc=0.4) -> None:
+        e = self.e
+        if t < t0:
+            e.set_width(2 * self.r)
+            e.set_facecolor("none")
+            e.set_edgecolor(DIM)
+            e.set_center((self.x, self.y))
+            self.txt.set_alpha(0)
+            return
+        u = lin(t, t0, t0 + dur)
+        if u < 1:
+            phi = u * self.obroty * np.pi
+            face = self.kol if int(np.floor(phi / np.pi + 0.5)) % 2 == self.obroty % 2 else self.inny
+            e.set_width(2 * self.r * max(abs(np.cos(phi)), 0.06))
+            e.set_facecolor(face)
+            e.set_edgecolor(face)
+            e.set_center((self.x, self.y + wysokosc * np.sin(np.pi * u)))
+            self.txt.set_alpha(0)
+        else:
+            e.set_width(2 * self.r)
+            e.set_facecolor(self.kol)
+            e.set_edgecolor(self.kol)
+            e.set_center((self.x, self.y))
+            self.txt.set_alpha(1)
+
+
+class Swieca:
+    """Świeca rosnąca od otwarcia: v' = open + (v - open) · g."""
+
+    def __init__(self, ax, x, o, h, lo, c, w=0.5, lw=3.0):
+        self.x, self.o, self.h, self.lo, self.c, self.w = x, o, h, lo, c, w
+        col = GREEN if c >= o else RED
+        self.wick, = ax.plot([], [], color=col, lw=lw, solid_capstyle="round", zorder=3)
+        self.body = Rectangle((x - w / 2, o), w, 0, color=col, lw=0, zorder=4)
+        ax.add_patch(self.body)
+
+    def update(self, g: float, min_h=0.02) -> None:
+        if g <= 0:
+            self.wick.set_data([], [])
+            self.body.set_visible(False)
+            return
+        f = lambda v: self.o + (v - self.o) * g  # noqa: E731
+        c = f(self.c)
+        self.body.set_visible(True)
+        self.body.set_y(min(self.o, c))
+        self.body.set_height(max(abs(c - self.o), min_h))
+        self.wick.set_data([self.x, self.x], [f(self.lo), f(self.h)])
+
+
+# ============================================================
+# DANE
+# ============================================================
+
+def _czytaj(path: Path, jak: str) -> pd.DataFrame:
+    if not path.exists():
+        raise Brak(f"brak {rel(path)}: {jak}")
+    return pd.read_csv(path)
+
+
+def wiersz(df: pd.DataFrame, rynek: str, definicja: str = "murphy", stopien: str = STOPIEN):
+    m = df[(df["rynek"] == rynek) & (df["definicja"] == definicja) & (df["stopien"] == stopien)]
+    if m.empty:
+        raise Brak(f"w summary.csv brak wiersza {rynek} / {definicja} / {stopien}")
+    return m.iloc[0]
+
+
+def wynik(row) -> Wynik:
+    return Wynik(row["wygrane_pct"], row["moneta_srednia_pct"], row["moneta_pas_dol_pct"],
+                 row["moneta_pas_gora_pct"], row["zdarzenia"])
+
+
+def rynki_badania(df: pd.DataFrame) -> pd.DataFrame:
+    """Wiersze pojedynczych rynków (bez wyników wspólnych), reguła z książki, trend średni."""
+    return df[(df["definicja"] == "murphy") & (df["stopien"] == STOPIEN) & ~df["rynek"].isin(ets.pooled_names())]
+
+
+def n_w_puli_5(df: pd.DataFrame) -> int:
+    w_puli = set(ets.TICK_ASSETS) | {n for n, (_, _, p) in ets.YAHOO_ASSETS.items() if p}
+    return int(rynki_badania(df)["rynek"].isin(w_puli).sum())
+
+
+def ts_wiersz(df: pd.DataFrame, porownanie: str, portfel: str = "Wszystkie rynki"):
+    m = df[(df["portfel"] == portfel) & (df["porownanie"] == porownanie)]
+    if m.empty:
+        raise Brak(f"w tsmom_podsumowanie.csv brak wiersza {portfel} / {porownanie}")
+    return m.iloc[0]
+
+
+def ts_wynik(row) -> Wynik:
+    return Wynik(row["zwrot_roczny_pct"], row["kontrola_zwrot_przy_tym_ryzyku_pct"],
+                 row["kontrola_zwrot_pas_dol_pct"], row["kontrola_zwrot_pas_gora_pct"])
+
+
+def zwrot_roczny(eq: pd.Series) -> float:
+    """% rocznie jak w tsmom.py: średni miesięczny zwrot × 12 (kapitał startuje od 1)."""
+    r = eq / eq.shift(1, fill_value=1.0) - 1
+    return float(r.mean() * 12 * 100)
+
+
+class Dane:
+    """Wyniki badań (z plików albo wymyślone przy --sztuczne). Brak pliku → wyjątek Brak."""
+
+    def __init__(self, sztuczne: bool):
+        self.sztuczne = sztuczne
+        self._c: dict = {}
+
+    def _raz(self, key, fn):
+        if key not in self._c:
+            try:
+                self._c[key] = fn()
+            except Brak as e:
+                self._c[key] = e
+        v = self._c[key]
+        if isinstance(v, Brak):
+            raise v
+        return v
+
+    def s5(self) -> pd.DataFrame:
+        return self._raz("s5", lambda: _sztuczne_s5() if self.sztuczne else
+                         _czytaj(SUMMARY_5, "python analizy/event_study_trend.py"))
+
+    def sz(self) -> pd.DataFrame:
+        return self._raz("sz", lambda: _sztuczne_sz() if self.sztuczne else
+                         _czytaj(SUMMARY_SZ, "python analizy/event_study_trend.py --szeroki"))
+
+    def ts(self) -> pd.DataFrame:
+        def wczytaj():
+            df = _czytaj(TSMOM_DIR / "tsmom_podsumowanie.csv", "python analizy/tsmom.py")
+            if "kontrola_zwrot_pas_dol_pct" not in df.columns:
+                raise Brak("tsmom_podsumowanie.csv jest sprzed poprawki z 29.11: uruchom ponownie python analizy/tsmom.py")
+            return df
+        return self._raz("ts", lambda: _sztuczne_ts() if self.sztuczne else wczytaj())
+
+    def kap(self) -> pd.DataFrame:
+        def wczytaj():
+            df = _czytaj(TSMOM_DIR / "tsmom_kapital.csv",
+                         "uruchom python analizy/tsmom.py (ten plik zapisuje od 29.11)")
+            return df.set_index(pd.PeriodIndex(df.pop("miesiac"), freq="M"))
+        return self._raz("kap", lambda: _sztuczne_kap() if self.sztuczne else wczytaj())
+
+    def n_ts(self) -> int | None:
+        """Liczba rynków w regule z badań (tsmom_rynki.csv), a bez niej z badania --szeroki."""
+        if self.sztuczne:
+            return 46
+        path = TSMOM_DIR / "tsmom_rynki.csv"
+        if path.exists():
+            return len(pd.read_csv(path))
+        try:
+            return len(rynki_badania(self.sz()))
+        except Brak:
+            return None
+
+    def rzuty(self) -> str:
+        def wczytaj():
+            path = mw.OUT / "rzuty.txt"
+            if not path.exists():
+                raise Brak("brak nagrania/Trend/moneta/rzuty.txt: najpierw moneta_wykres.py losuj, "
+                           "rzuty na kamerę, potem moneta_wykres.py rzuty OORR…")
+            rz = path.read_text(encoding="utf-8").strip().upper()
+            if len(rz) != mw.N_DNI or set(rz) - {"O", "R"}:
+                raise Brak(f"rzuty.txt: potrzeba {mw.N_DNI} znaków O/R")
+            return rz
+        rng = np.random.default_rng(50)
+        return self._raz("rzuty", lambda: "".join(rng.choice(["O", "R"], mw.N_DNI)) if self.sztuczne else wczytaj())
+
+    def okres_zloto(self):
+        """(okres, prawdziwe świece złota: dzień startowy + N_DNI dni)."""
+        def wczytaj():
+            if not mw.OKRES.exists():
+                raise Brak("brak nagrania/Trend/moneta/okres.json: najpierw moneta_wykres.py losuj")
+            okres = json.loads(mw.OKRES.read_text(encoding="utf-8"))
+            bars = mw.dni_zlota(okres.get("sztuczne", False))
+            real = bars.loc[okres["dzien_startowy"]:okres["do"]]
+            if len(real) != mw.N_DNI + 1:
+                raise Brak(f"okres.json: {len(real)} świec zamiast {mw.N_DNI + 1}")
+            return okres, real
+
+        def sztuczne():
+            bars = mw.dni_zlota(True)
+            i = 1500
+            okres = {"od": str(bars.index[i + 1].date()), "do": str(bars.index[i + mw.N_DNI].date()),
+                     "dzien_startowy": str(bars.index[i].date()), "prawdziwy_wykres": "A", "sztuczne": True}
+            return okres, bars.iloc[i:i + mw.N_DNI + 1]
+        return self._raz("okres", sztuczne if self.sztuczne else wczytaj)
+
+    def zamkniecia(self, rynek_5: str, od, do) -> pd.Series | None:
+        """Zamknięcia dzienne rynku z rundy 1 (do mini wykresu). None, gdy nie da się wczytać."""
+        def wczytaj():
+            if self.sztuczne:
+                mnoznik = {ZLOTO_5: 12.0, "Bitcoin": 190.0, "EURUSD": 1.03}[rynek_5]
+                rng = np.random.default_rng(len(rynek_5))
+                idx = pd.bdate_range(od, do)
+                r = rng.normal(0, 0.012 if rynek_5 != "Bitcoin" else 0.035, len(idx))
+                r += (np.log(mnoznik) - r.sum()) / len(idx)
+                return pd.Series(np.exp(np.cumsum(r)), index=idx)
+            from narzedzia.swiece_dzienne import wczytaj as swiece
+            asset = {ZLOTO_5: "XAUUSD", "Bitcoin": "BTCUSD", "EURUSD": "yahoo:EURUSD=X"}[rynek_5]
+            try:
+                return swiece(asset, od=od, do=do)["close"]
+            except Exception as error:  # mini wykres to dodatek: bez niego rząd też działa
+                print(f"  uwaga: bez mini wykresu {rynek_5} ({type(error).__name__}: {error})")
+                return None
+        return self._raz(("cl", rynek_5), wczytaj)
+
+
+def _wiersz_s(rynek, definicja, w, n, mid, lo, hi, wg=np.nan, ng=np.nan, wd=np.nan, nd=np.nan,
+              start="2003-08-04", prog=3.39):
+    return dict(rynek=rynek, stopien=STOPIEN, definicja=definicja, start=start, koniec="2025-12-31",
+                prog_pct=prog, zdarzenia=n, wygrane_pct=w, wygrane_w_gore_pct=wg, zdarzenia_w_gore=ng,
+                wygrane_w_dol_pct=wd, zdarzenia_w_dol=nd, moneta_srednia_pct=mid, moneta_pas_dol_pct=lo,
+                moneta_pas_gora_pct=hi)
+
+
+def _sztuczne_s5() -> pd.DataFrame:
+    rows = [_wiersz_s(ZLOTO_5, "murphy", 56.1, 80, 52.3, 42.0, 62.6, 60.5, 52, 46.4, 28),
+            _wiersz_s("EURUSD", "murphy", 49.0, 90, 50.0, 39.8, 60.2, prog=1.8),
+            _wiersz_s("Brent", "murphy", 48.0, 44, 50.2, 36.0, 64.0, start="2010-12-02", prog=6.9),
+            _wiersz_s("S&P 500", "murphy", 55.5, 90, 52.0, 41.0, 63.0, start="2003-01-02", prog=3.7),
+            _wiersz_s("Bitcoin", "murphy", 44.2, 41, 52.5, 37.2, 67.4, start="2014-09-17", prog=13.0),
+            _wiersz_s(POOLED, "murphy", 51.8, 350, 51.4, 46.0, 56.7, 56.5, 200, 45.3, 150, start=np.nan),
+            _wiersz_s(POOLED, "donchian", 52.0, 700, 50.0, 46.9, 53.2, start=np.nan),
+            _wiersz_s(POOLED, "sma", 50.6, 700, 50.1, 47.3, 52.6, start=np.nan),
+            _wiersz_s(POOLED, "momentum", 50.9, 460, 50.2, 47.6, 53.0, start=np.nan)]
+    return pd.DataFrame(rows)
+
+
+def _sztuczne_sz() -> pd.DataFrame:
+    nazwy = [n for g in ets.SZEROKI.values() for n in g][:46]
+    rng = np.random.default_rng(46)
+    rows = [_wiersz_s(n, "murphy", 50 + rng.normal(0.8, 3), 105, 50.5, 41.0, 60.0, start="1990-01-02")
+            for n in nazwy]
+    rows += [_wiersz_s(POOLED, "murphy", 51.2, 4850, 50.9, 49.5, 52.3, start=np.nan),
+             _wiersz_s(POOLED, "donchian", 50.6, 9000, 50.0, 48.9, 51.1, start=np.nan),
+             _wiersz_s(POOLED, "sma", 50.2, 9000, 50.0, 49.0, 51.0, start=np.nan),
+             _wiersz_s(POOLED, "momentum", 49.9, 6000, 50.0, 48.9, 51.1, start=np.nan)]
+    return pd.DataFrame(rows)
+
+
+def _sztuczne_ts() -> pd.DataFrame:
+    base = dict(portfel="Wszystkie rynki", zwrot_roczny_pct=10.2, zmiennosc_pct=18.6, sharpe=0.55, t_stat=3.25,
+                miesiace=431)
+    return pd.DataFrame([
+        dict(base, porownanie=TS_REGULA),
+        dict(base, porownanie=TS_LONG, zwrot_roczny_pct=17.3, zmiennosc_pct=19.9, sharpe=0.87),
+        dict(base, porownanie=TS_LOSOWY, kontrola_zwrot_przy_tym_ryzyku_pct=0.2, kontrola_zwrot_pas_dol_pct=-6.4,
+             kontrola_zwrot_pas_gora_pct=6.9, p=0.002),
+        dict(base, porownanie=TS_MONETA, kontrola_zwrot_przy_tym_ryzyku_pct=7.1, kontrola_zwrot_pas_dol_pct=2.6,
+             kontrola_zwrot_pas_gora_pct=11.9, p=0.21),
+    ])
+
+
+def _sztuczne_kap() -> pd.DataFrame:
+    rng = np.random.default_rng(12)
+    idx = pd.period_range("1990-02", "2025-12", freq="M")
+    yr = np.asarray(idx.year)
+    ts = rng.normal(0.0085, 0.052, len(idx))
+    ts[yr == 2008] += 0.03
+    ts[yr >= 2009] -= 0.0075
+    lg = rng.normal(0.0145, 0.058, len(idx))
+    lg[yr == 2008] -= 0.045
+    coin = rng.normal(0.0055, 0.05, (len(idx), 400))
+    eq = lambda r: np.exp(np.cumsum(np.log1p(r), axis=0))  # noqa: E731
+    c = eq(coin)
+    return pd.DataFrame({"tsmom": eq(ts), "zawsze_long": eq(lg), "moneta_pas_dol": np.quantile(c, 0.025, axis=1),
+                         "moneta_mediana": np.median(c, axis=1), "moneta_pas_gora": np.quantile(c, 0.975, axis=1)},
+                        index=idx)
+
+
+# ============================================================
+# 0. COLD OPEN
+# ============================================================
+
+def a_cytaty(D):
+    sc = Scena()
+    linie = ["„THE TREND IS YOUR FRIEND”", "„ZAWSZE GRAJ Z TRENDEM”", "„NIGDY NIE WALCZ Z TRENDEM”"]
+    ys, starts, cps, size = [5.85, 4.15, 2.45], [0.4, 2.5, 4.6], 20.0, 84
+    napisy = [Napis(sc, W / 2, y, s, size) for s, y in zip(linie, ys)]
+    kursor = Kursor(sc, size)
+
+    def update(t):
+        akt = None
+        for i, (n, t0) in enumerate(zip(napisy, starts)):
+            k = n.pisz(t, t0, cps)
+            nxt = starts[i + 1] if i + 1 < len(starts) else INF
+            n.kolor(mix(FG, GREY, gladko(t, nxt, nxt + 0.5)))
+            if t >= t0:
+                akt = (n, k, t < n.koniec(t0, cps))
+        kursor.ustaw(t, *(akt or (None,)))
+
+    return sc, update, 8.5
+
+
+def a_tytul(D):
+    sc = Scena()
+    size, gap, y = 150, 0.5, 4.25
+    w_tr, w_dw, w_mo = sc.szer("TREND", size), sc.szer(":", size), sc.szer("MONETA", size)
+    x0 = W / 2 - (w_tr + w_dw + w_mo + 2 * gap) / 2
+    tr = sc.tekst(x0, y, "TREND", size, GREEN, ha="left", va="baseline")
+    dw = sc.tekst(x0 + w_tr + gap, y, ":", size, DIM, ha="left", va="baseline")
+    x_mo = x0 + w_tr + w_dw + 2 * gap
+    mo = sc.tekst(x_mo, y, "MONETA", size, FG, ha="left", va="baseline")
+    sub = sc.tekst(W / 2, 2.85, "najczęstsza rada w tradingu kontra rzut monetą", 34, GREY, "Inter")
+
+    def update(t):
+        u = gladko(t, 0.2, 1.0)
+        tr.set_x(x0 - (1 - u) * 5)
+        tr.set_alpha(u)
+        mo.set_x(x_mo + (1 - u) * 5)
+        mo.set_alpha(u)
+        dw.set_alpha(gladko(t, 0.9, 1.3))
+        sub.set_alpha(gladko(t, 1.4, 2.0))
+
+    return sc, update, 4.5
+
+
+# ============================================================
+# 1. TREND Z PODRĘCZNIKA
+# ============================================================
+
+def a_cytat_ksiazki(D):
+    sc = Scena()
+    size, cps = 54, 26.0
+    l1 = Napis(sc, W / 2, 5.2, "„Trend wykazuje silniejszą tendencję", size, "Inter", "semibold")
+    l2 = Napis(sc, W / 2, 4.05, [("do kontynuacji", GREEN), (" niż do zmiany.”", FG)], size, "Inter", "semibold")
+    bar = Rectangle((min(l1.x0, l2.x0) - 0.55, 3.72), 0.09, 2.1, color=GREEN, alpha=0, lw=0)
+    sc.ax.add_patch(bar)
+    podpis = sc.tekst(W / 2, 2.55, "John J. Murphy, „Analiza techniczna rynków finansowych”, s. 25", 26, GREY,
+                      "Inter", alpha=0)
+    podkr, = sc.ax.plot([], [], color=GREEN, lw=4, solid_capstyle="round")
+    xa, xb = l2.x0, l2.x_po(len("do kontynuacji"))
+    t1 = 0.6
+    t2 = l1.koniec(t1, cps) + 0.2
+    t3 = l2.koniec(t2, cps)
+
+    def update(t):
+        bar.set_alpha(gladko(t, 0.1, 0.5))
+        l1.pisz(t, t1, cps)
+        l2.pisz(t, t2, cps)
+        podpis.set_alpha(gladko(t, t3 + 0.4, t3 + 1.0))
+        u = lin(t, t3 + 1.4, t3 + 2.0)
+        podkr.set_data(([xa, xa + (xb - xa) * u], [3.8, 3.8]) if u > 0 else ([], []))
+
+    return sc, update, t3 + 4.5
+
+
+def _prog_zlota(D) -> float:
+    try:
+        return float(wiersz(D.s5(), ZLOTO_5)["prog_pct"])
+    except Brak:
+        return 3.39
+
+
+class RegulaABC:
+    """Ilustracja reguły z książki: dołek A, szczyt B, wyższy dołek C, zamknięcie nad B, potem TP i SL po a%."""
+
+    def __init__(self, sc: Scena, a_pct: float):
+        a = a_pct / 100
+        self.a_pct = a_pct
+        entry = 2005.0
+        tp, sl = entry * np.exp(a), entry * np.exp(-a)
+        knots = [(0, 1950), (6, 1880), (16, 2000), (23, 1930), (30, entry), (34, 1987), (39, min(2032, tp - 25)),
+                 (41, min(2016, tp - 40)), (45, tp)]
+        days = np.arange(46)
+        kd, kp = zip(*knots)
+        p = np.interp(days, kd, kp) + np.random.default_rng(4).normal(0, 6, len(days))
+        p[list(kd)] = kp
+        for (d0, p0), (d1, p1) in zip(knots[:-1], knots[1:]):
+            p[d0 + 1:d1] = np.clip(p[d0 + 1:d1], min(p0, p1) + 2, max(p0, p1) - 2)
+        p[24:30] = np.minimum(p[24:30], 1994)          # bez wcześniejszego zamknięcia nad B
+        p[31:45] = np.clip(p[31:45], sl + 10, tp - 5)  # po wejściu: między SL a TP aż do dnia 45
+        self.p, self.entry, self.tp, self.sl = p, entry, tp, sl
+        lo, hi = min(p.min(), sl) - 30, max(p.max(), tp) + 30
+        self.fx = lambda d: 1.2 + np.asarray(d) * 13.6 / 46
+        self.fy = lambda v: 1.45 + (np.asarray(v) - lo) / (hi - lo) * 5.7
+        ax = sc.ax
+        fx, fy = self.fx, self.fy
+        self.l1 = Linia(ax, fx(days[:31]), fy(p[:31]), color=FG, lw=3.5, zorder=4)
+        self.l2 = Linia(ax, fx(days[30:]), fy(p[30:]), color=FG, lw=3.5, zorder=4)
+        # A, B, C
+        self.pkt = []
+        for d, lit, opis, kol, gora in [(6, "A", "dołek", GREEN, False), (16, "B", "szczyt", FG, True),
+                                        (23, "C", "wyższy dołek", GREEN, False)]:
+            x, y = fx(d), fy(p[d])
+            dot, = ax.plot([x], [y], "o", ms=16, color=kol, mec=BG, mew=2.5, zorder=6, alpha=0)
+            s = 1 if gora else -1
+            lt = sc.tekst(x, y + s * 0.5, lit, 44, kol, alpha=0, zorder=6)
+            ot = sc.tekst(x, y + s * 1.0, opis, 20, GREY, "Inter", alpha=0, zorder=6)
+            self.pkt.append((d, [dot, lt, ot]))
+        self.ac, = ax.plot(fx([6, 23]), fy([p[6], p[23]]), color=GREEN, lw=2, ls=(0, (5, 4)), alpha=0, zorder=3)
+        self.bpoz, = ax.plot(fx([16, 46]), fy([p[16]] * 2), color=GREY, lw=2, ls=(0, (6, 5)), alpha=0, zorder=2)
+        self.bpoz_txt = sc.tekst(fx(46), fy(p[16]) + 0.25, "szczyt B", 20, GREY, "Inter", ha="right", alpha=0)
+        self.wej, = ax.plot([fx(30)], [fy(entry)], "o", ms=18, color=GREEN, mec=BG, mew=2.5, zorder=7, alpha=0)
+        self.ring, = ax.plot([], [], "o", mfc="none", mec=GREEN, mew=3, zorder=7)
+        self.top1 = sc.tekst(W / 2, 8.15, "ZAMKNIĘCIE NAD B = TREND POTWIERDZONY", 46, GREEN, alpha=0)
+        self.top2 = sc.tekst(W / 2, 8.15, f"KUPUJESZ NA ZAMKNIĘCIU · TP I SL PO {pl(a_pct)}%", 46, FG, alpha=0)
+        # TP / SL
+        x0, x1 = fx(30), fx(46)
+        self.ztp = Rectangle((x0, fy(entry)), x1 - x0, fy(tp) - fy(entry), color=GREEN, alpha=0, lw=0, zorder=1)
+        self.zsl = Rectangle((x0, fy(sl)), x1 - x0, fy(entry) - fy(sl), color=RED, alpha=0, lw=0, zorder=1)
+        ax.add_patch(self.ztp)
+        ax.add_patch(self.zsl)
+        self.ltp, = ax.plot([x0, x1], [fy(tp)] * 2, color=GREEN, lw=2.5, alpha=0, zorder=2)
+        self.lsl, = ax.plot([x0, x1], [fy(sl)] * 2, color=RED, lw=2.5, alpha=0, zorder=2)
+        self.ttp = sc.tekst(x1, fy(tp) + 0.3, f"TAKE PROFIT +{pl(a_pct)}%", 30, GREEN, ha="right", alpha=0)
+        self.tsl = sc.tekst(x1, fy(sl) - 0.3, f"STOP LOSS −{pl(a_pct)}%", 30, RED, ha="right", alpha=0)
+        self.twej = sc.tekst(x0 - 0.3, fy(entry) + 0.38, "WEJŚCIE", 22, FG, "Inter", "semibold", ha="right",
+                             alpha=0)
+        self.hit, = ax.plot([fx(45)], [fy(tp)], "o", ms=18, color=GREEN, mec=BG, mew=2.5, zorder=7, alpha=0)
+
+    @staticmethod
+    def _ring(ring, x, y, t, t0):
+        u = lin(t, t0, t0 + 0.7)
+        if 0 < u < 1:
+            ring.set_data([x], [y])
+            ring.set_markersize(18 + 50 * u)
+            ring.set_alpha(1 - u)
+        else:
+            ring.set_data([], [])
+
+    def faza_abc(self, t, T0=0.3, T1=4.5) -> None:
+        """Linia do dnia 30 (zamknięcie nad B) między T0 a T1, potem napis u góry."""
+        self.l1.do(lin(t, T0, T1))
+        td = lambda d: T0 + (T1 - T0) * d / 30  # noqa: E731
+        for d, els in self.pkt:
+            a = gladko(t, td(d) + 0.05, td(d) + 0.35)
+            for e in els:
+                e.set_alpha(a)
+        self.ac.set_alpha(0.9 * gladko(t, td(23) + 0.3, td(23) + 0.7))
+        b = gladko(t, td(16) + 0.5, td(16) + 0.9)
+        self.bpoz.set_alpha(0.9 * b)
+        self.bpoz_txt.set_alpha(b)
+        self.wej.set_alpha(1.0 if t >= T1 else 0.0)
+        self._ring(self.ring, self.fx(30), self.fy(self.entry), t, T1)
+        self.top1.set_alpha(gladko(t, T1 + 0.2, T1 + 0.6))
+
+    def faza_tp(self, t) -> None:
+        self.faza_abc(INF)
+        self.top1.set_alpha(1 - gladko(t, 0.2, 0.5))
+        self.top2.set_alpha(gladko(t, 0.5, 0.9))
+        z = gladko(t, 0.5, 1.1)
+        self.ztp.set_alpha(0.16 * z)
+        self.zsl.set_alpha(0.16 * z)
+        for e in (self.ltp, self.lsl, self.tsl, self.twej):
+            e.set_alpha(gladko(t, 0.7, 1.2))
+        self.ttp.set_alpha(gladko(t, 0.7, 1.2))
+        # poziom B kończy się na wejściu, żeby nie wchodził w strefy TP i SL
+        self.bpoz.set_data(self.fx([16, 46 - 16 * z]), self.fy([self.p[16]] * 2))
+        self.bpoz_txt.set_alpha(1 - z)
+        self.l2.do(lin(t, 1.8, 4.8))
+        self.hit.set_alpha(1.0 if t >= 4.8 else 0.0)
+        self._ring(self.ring, self.fx(45), self.fy(self.tp), t, 4.8)
+        u = lin(t, 4.8, 5.4)
+        self.ttp.set_fontsize(30 * (1 + 0.25 * np.sin(np.pi * u)))
+
+
+def a_regula_abc(D):
+    sc = Scena()
+    r = RegulaABC(sc, _prog_zlota(D))
+    sc.tekst(W / 2, 0.45, "ilustracja", 18, GREY, "Inter")
+    return sc, r.faza_abc, 8.0
+
+
+def a_tp_sl(D):
+    sc = Scena()
+    r = RegulaABC(sc, _prog_zlota(D))
+    sc.tekst(W / 2, 0.45, "ilustracja", 18, GREY, "Inter")
+    return sc, r.faza_tp, 7.5
+
+
+# ============================================================
+# 2. JEST JEDEN PROBLEM
+# ============================================================
+
+def a_longi_shorty(D):
+    df = D.s5()
+    zl, razem = wiersz(df, ZLOTO_5), wiersz(df, POOLED)
+    n5 = n_w_puli_5(df)
+    sc = Scena(dane=True)
+    sc.tekst(W / 2, 8.2, "TREND Z KSIĄŻKI: LONGI KONTRA SHORTY", 50)
+    sc.tekst(W / 2, 7.5, "jak często cena doszła do take profitu przed stop lossem", 24, GREY, "Inter")
+    lo, hi, X0, X1 = 35.0, 65.0, 4.4, 15.2
+    fx = lambda v: X0 + (X1 - X0) * (v - lo) / (hi - lo)  # noqa: E731
+    x50 = fx(50)
+    ax = sc.ax
+    ax.plot([x50, x50], [1.75, 6.95], color=FG, lw=2, ls=(0, (5, 5)), alpha=0.45, zorder=1)
+    sc.tekst(x50, 1.4, "50% = na zero, bo TP i SL są tak samo daleko", 20, GREY, "Inter")
+    grupy = [("ZŁOTO", zl, 6.15, 5.3, 1.0), (f"{count_text(n5, 'RYNEK', 'RYNKI', 'RYNKÓW')} RAZEM", razem, 3.45, 2.6, 3.4)]
+    elems = []
+    for nazwa, row, y_l, y_s, t0 in grupy:
+        g = sc.tekst(0.6, (y_l + y_s) / 2, nazwa, 40, ha="left", alpha=0)
+        for y, kol, pct, n, napis, kier, dt in [
+                (y_l, GREEN, row["wygrane_w_gore_pct"], row["zdarzenia_w_gore"], "LONGI", 1, 0.4),
+                (y_s, RED, row["wygrane_w_dol_pct"], row["zdarzenia_w_dol"], "SHORTY", -1, 1.0)]:
+            if pct != pct:
+                raise Brak(f"brak wyniku {napis.lower()} dla {row['rynek']}")
+            bar = Rectangle((x50, y - 0.3), 0, 0.6, color=kol, lw=0, zorder=2)
+            ax.add_patch(bar)
+            lab = sc.tekst(x50 + kier * 0.15, y, napis, 20, BG, "Inter", "semibold",
+                           ha="left" if kier > 0 else "right", alpha=0, zorder=3)
+            val = sc.tekst(0, y, f"{pl(pct)}%", 36, kol, ha="left" if kier > 0 else "right", alpha=0)
+            nn = sc.tekst(0, y - 0.47, count_text(n, "sygnał", "sygnały", "sygnałów"), 18, GREY, "Inter",
+                          ha="left" if kier > 0 else "right", alpha=0)
+            elems.append((g, bar, lab, val, nn, pct, kier, t0, t0 + dt))
+
+    def update(t):
+        for g, bar, lab, val, nn, pct, kier, tg, tb in elems:
+            g.set_alpha(gladko(t, tg, tg + 0.4))
+            u = gladko(t, tb, tb + 1.0)
+            w = abs(fx(pct) - x50) * u
+            bar.set_x(x50 if kier > 0 else x50 - w)
+            bar.set_width(w)
+            lab.set_alpha(gladko(t, tb + 0.4, tb + 0.8))
+            a = gladko(t, tb + 0.8, tb + 1.2)
+            xe = x50 + kier * (w + 0.18)
+            val.set_x(xe)
+            val.set_alpha(a)
+            nn.set_x(xe + kier * 0.03)
+            nn.set_alpha(a)
+
+    return sc, update, 8.5
+
+
+def _transakcje(x: np.ndarray, wej: np.ndarray, a: float):
+    """Losowe longi: wygrana, gdy cena najpierw wzrośnie o a (log), przegrana, gdy spadnie o a."""
+    e_l, r_l, w_l = [], [], []
+    for e in wej:
+        d = x[e + 1:] - x[e]
+        hit = np.flatnonzero(np.abs(d) >= a)
+        if hit.size:
+            e_l.append(e)
+            r_l.append(e + 1 + hit[0])
+            w_l.append(d[hit[0]] > 0)
+    return np.array(e_l), np.array(r_l), np.array(w_l, bool)
+
+
+def a_schody(D):
+    # Ten sam szum dwa razy: raz bez dryfu, raz z dryfem złota (log +0,044%/dzień ≈ ×12 w 22 lata).
+    # Ziarno 32: wyniki blisko teorii (50% i 56,1% = 1 / (1 + exp(−2·μ·a / σ²))).
+    N, SIG, MU, A, P = 2520, 0.011, 0.00044, 0.0339, 0.08
+    rng = np.random.default_rng(32)
+    z = rng.standard_normal(N) * SIG
+    z -= z.mean()
+    sciezki = [np.r_[0, np.cumsum(z)], np.r_[0, np.cumsum(z + MU)]]
+    wej = np.flatnonzero(rng.random(N) < P)
+    sc = Scena()
+    ax = sc.ax
+    lo = min(s.min() for s in sciezki)
+    hi = max(s.max() for s in sciezki)
+    pad = (hi - lo) * 0.06
+    Y0, Y1 = 2.55, 7.0
+    fy = lambda v: Y0 + (Y1 - Y0) * (np.asarray(v) - lo + pad) / (hi - lo + 2 * pad)  # noqa: E731
+    T0, T1 = 0.8, 9.0
+    panele = []
+    for k, (x, tyt) in enumerate(zip(sciezki, ["RYNEK BEZ SCHODÓW", "RYNEK ZE SCHODAMI JAK ZŁOTO"])):
+        X0 = 0.7 + k * 7.8
+        fx = lambda d, X0=X0: X0 + 6.8 * np.asarray(d) / N  # noqa: E731
+        ax.plot([X0, X0 + 6.8], [fy(0)] * 2, color=DIM, lw=1.5, ls=(0, (4, 4)), zorder=1)
+        sc.tekst(X0 + 3.4, 7.6, tyt, 34)
+        linia = Linia(ax, fx(np.arange(N + 1)), fy(x), color=FG, lw=1.6, zorder=3)
+        e, r, w = _transakcje(x, wej, A)
+        kropki = ax.scatter([], [], s=34, zorder=4, linewidths=0)
+        licznik = sc.tekst(X0 + 3.4, 1.95, "", 32, GREY)
+        duzy = sc.tekst(X0 + 3.4, 0.95, f"{proc0(100 * w.mean())}", 84, GREEN if k else GREY, alpha=0)
+        panele.append(dict(linia=linia, e=e, r=r, w=w, fx=fx, x=x, kropki=kropki, licznik=licznik, duzy=duzy))
+    podpis = sc.tekst(W / 2, 8.45, "Ten sam szum. Jedyna różnica: schody.", 30, FG, "Inter", "semibold", alpha=0)
+    sc.tekst(W / 2, 0.22, "symulacja: ten sam losowy wykres na 10 lat, raz płaski, raz z dryfem jak złoto · "
+             "losowe wejścia long, TP = SL = 3,4%", 16, GREY, "Inter")
+
+    def update(t):
+        u = lin(t, T0, T1)
+        dzien = u * N
+        for k, p in enumerate(panele):
+            p["linia"].do(u)
+            ok = p["r"] <= dzien
+            if ok.any():
+                p["kropki"].set_offsets(np.column_stack([p["fx"](p["e"][ok]), fy(p["x"][p["e"][ok]])]))
+                p["kropki"].set_facecolors([GREEN if v else RED for v in p["w"][ok]])
+            else:
+                p["kropki"].set_offsets(np.empty((0, 2)))
+            n, wy = int(ok.sum()), int(p["w"][ok].sum())
+            p["licznik"].set_text(f"TRAFIONE: {wy} Z {n}" if n else "")
+            p["duzy"].set_alpha(gladko(t, 9.4 + 0.4 * k, 9.8 + 0.4 * k))
+        podpis.set_alpha(gladko(t, 10.8, 11.4))
+
+    return sc, update, 14.0
+
+
+def a_trend_czy_schody(D):
+    sc = Scena()
+    size, y = 150, 3.95
+    sc_panel = sc.panel(1.0, 3.4, 14.0, 2.65, BG, alpha=0, r=0.3, ec=DIM, lw=2, zorder=1)
+    slowa = [("TREND", GREEN), (" CZY", GREY), (" SCHODY?", FG)]
+    full = "".join(s for s, _ in slowa)
+    x0 = W / 2 - sc.szer(full, size) / 2
+    teksty, off = [], ""
+    for s, col in slowa:
+        word = s.strip()
+        xs = x0 + sc.szer(off + s[:len(s) - len(s.lstrip())], size)
+        xc = xs + sc.szer(word, size) / 2
+        teksty.append(sc.tekst(xc, y, word, size, col, va="baseline", alpha=0, zorder=2))
+        off += s
+
+    def update(t):
+        sc_panel.set_alpha(0.92 * gladko(t, 0.0, 0.3))
+        for i, tx in enumerate(teksty):
+            u = lin(t, 0.35 + 0.6 * i, 0.6 + 0.6 * i)
+            tx.set_alpha(u)
+            tx.set_fontsize(size * (1 + 0.25 * (1 - u) ** 2))
+
+    return sc, update, 4.5
+
+
+# ============================================================
+# 3. PIĘĆDZIESIĄT MONET
+# ============================================================
+
+def a_jeden_dzien(D):
+    sc = Scena()
+    ax = sc.ax
+    zmiany = [0.8, -1.3, 0.4, 1.6, -0.6, -1.1]               # prawdziwe dni (ilustracja), %
+    knoty = [(0.3, 0.25), (0.2, 0.45), (0.35, 0.2), (0.25, 0.3), (0.4, 0.3), (0.3, 0.35)]
+    rzuty = "OORROR"
+    S = 0.55                                                   # jednostek sceny na 1%
+    Y1, YM, Y3 = 6.35, 4.45, 2.2
+    for y, tyt, opis in [(Y1, "PRAWDZIWY DZIEŃ", "złoto"), (YM, "RZUT MONETĄ", "orzeł = w górę, reszka = w dół"),
+                         (Y3, "DZIEŃ Z MONETY", "ta sama wielkość ruchu")]:
+        sc.tekst(0.5, y + 0.12, tyt, 28, ha="left")
+        sc.tekst(0.5, y - 0.38, opis, 18, GREY, "Inter", ha="left")
+    kol = []
+    for k, (zm, (g, d), rz) in enumerate(zip(zmiany, knoty, rzuty)):
+        x = 4.9 + 2.0 * k
+        c1 = Y1 + zm * S
+        s1 = Swieca(ax, x, Y1, max(Y1, c1) + g * S, min(Y1, c1) - d * S, c1)
+        t1 = sc.tekst(x, 7.75, f"{znak(zm)}%", 22, GREEN if zm > 0 else RED, "Inter", "semibold", alpha=0)
+        kier = 1 if rz == "O" else -1
+        zm3 = abs(zm) * kier
+        odwr = (zm > 0) != (kier > 0)
+        g3, d3 = (d, g) if odwr else (g, d)
+        c3 = Y3 + zm3 * S
+        s3 = Swieca(ax, x, Y3, max(Y3, c3) + g3 * S, min(Y3, c3) - d3 * S, c3)
+        t3 = sc.tekst(x, 0.95, f"{znak(zm3)}%", 22, GREEN if zm3 > 0 else RED, "Inter", "semibold", alpha=0)
+        m = Moneta(ax, x, YM, 0.42, rz)
+        kol.append((s1, t1, m, s3, t3))
+    sc.tekst(W / 2, 0.3, "ilustracja: wielkość ruchu i knoty zostają z prawdziwego dnia, kierunek wybiera moneta",
+             18, GREY, "Inter")
+
+    def update(t):
+        for k, (s1, t1, m, s3, t3) in enumerate(kol):
+            s1.update(gladko(t, 0.5 + 0.12 * k, 0.8 + 0.12 * k))
+            t1.set_alpha(gladko(t, 0.6 + 0.12 * k, 0.9 + 0.12 * k))
+            tf = 1.9 + 1.2 * k
+            m.update(t, tf, 0.55, 0.45)
+            s3.update(gladko(t, tf + 0.6, tf + 0.95))
+            t3.set_alpha(gladko(t, tf + 0.8, tf + 1.1))
+
+    return sc, update, 11.0
+
+
+def a_rzuty(D):
+    rz = D.rzuty()
+    sc = Scena(dane=True)
+    sc.panel(2.0, 0.55, 12.0, 8.2, BG, alpha=0.85, r=0.3, zorder=0)
+    sc.tekst(W / 2, 8.05, f"{mw.N_DNI} RZUTÓW = {mw.N_DNI} DNI ZŁOTA", 54)
+    monety = []
+    for i, w in enumerate(rz):
+        r_, c_ = divmod(i, 10)
+        monety.append(Moneta(sc.ax, 3.05 + 1.1 * c_, 6.75 - 1.08 * r_, 0.42, w))
+    orly = sc.tekst(7.7, 1.25, "", 44, GREEN, ha="right")
+    sc.tekst(8.0, 1.25, "·", 44, GREY)
+    reszki = sc.tekst(8.3, 1.25, "", 44, RED, ha="left")
+    T0, KROK = 0.8, 0.24
+
+    def update(t):
+        n = 0
+        for i, m in enumerate(monety):
+            tl = T0 + KROK * i
+            m.update(t, tl - 0.3, 0.3, 0.3)
+            n += t >= tl
+        o = rz[:n].count("O")
+        orly.set_text(f"ORŁY: {o}")
+        reszki.set_text(f"RESZKI: {n - o}")
+
+    return sc, update, T0 + KROK * (mw.N_DNI - 1) + 2.2
+
+
+def a_rzuty_wykres(D):
+    rz = D.rzuty()
+    okres, real = D.okres_zloto()
+    moneta = mw.z_monety(real, rz)
+    lo, hi = mw.wspolna_skala(moneta)    # własna skala: wykres z monety na cały kadr
+    sc = Scena(dane=True)
+    ax = sc.ax
+    fy = lambda v: 2.25 + 5.2 * (v - lo) / (hi - lo)  # noqa: E731
+    swiece, monety = [], []
+    for k, (o, h, l_, c) in enumerate(moneta[["open", "high", "low", "close"]].to_numpy()):
+        x = 1.05 + 0.285 * k
+        swiece.append(Swieca(ax, x, fy(o), fy(h), fy(l_), fy(c), w=0.18, lw=2.0))
+        kol = GREEN if rz[k] == "O" else RED
+        monety.append(ax.add_patch(Ellipse((x, 1.5), 0.24, 0.24, color=kol, alpha=0, zorder=4)))
+    sc.tekst(1.0, 8.3, "WYKRES Z MONETY", 54, ha="left")
+    licznik = sc.tekst(15.05, 8.3, "", 26, GREY, "Inter", ha="right")
+    o = rz.count("O")
+    sc.tekst(W / 2, 0.6, f"Te same {mw.N_DNI} dni złota ({okres['od']} – {okres['do']}), kierunek każdego dnia "
+             f"z rzutu ({count_text(o, 'orzeł', 'orły', 'orłów')}, {count_text(mw.N_DNI - o, 'reszka', 'reszki', 'reszek')}).",
+             20, GREY, "Inter")
+    T0, KROK = 0.6, 0.2
+
+    def update(t):
+        n = 0
+        for k, (s, m) in enumerate(zip(swiece, monety)):
+            tk = T0 + KROK * k
+            s.update(gladko(t, tk, tk + 0.15))
+            m.set_alpha(gladko(t, tk, tk + 0.15))
+            n += t >= tk
+        licznik.set_text(f"dzień {n} z {mw.N_DNI}" if n else "")
+
+    return sc, update, T0 + KROK * (mw.N_DNI - 1) + 2.4
+
+
+def a_pas(D):
+    row = wiersz(D.s5(), ZLOTO_5)
+    w = wynik(row)
+    n = max(int(row["zdarzenia"]), 1)
+    sc = Scena(dane=True)
+    ax = sc.ax
+    sc.tekst(W / 2, 8.25, "1000 WYKRESÓW Z MONETY", 54)
+    sc.tekst(W / 2, 7.55, "każda kropka to jeden wykres: jak często cena szła dalej po potwierdzeniu trendu",
+             24, GREY, "Inter")
+    lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=35, min_hi=65, zapas=8)
+    X0, X1, YA = 1.0, 15.0, 1.7
+    fx = lambda p: X0 + (X1 - X0) * (np.asarray(p) - lo) / (hi - lo)  # noqa: E731
+    ax.plot([X0, X1], [YA, YA], color=DIM, lw=2.5)
+    for p in np.arange(lo, hi + 0.1, 5):
+        ax.plot([fx(p)] * 2, [YA - 0.08, YA + 0.08], color=DIM, lw=2.5)
+        sc.tekst(fx(p), YA - 0.36, f"{p:.0f}%", 18, GREY, "Inter")
+    # Rozkład z pasa w badaniu (średnia i pas 95%), wyniki co 1/n jak prawdziwe procenty trafień.
+    rng = np.random.default_rng(7)
+    step = 100 / n
+    v = np.round(rng.normal(w.srodek, (w.gora - w.dol) / 3.92, 1000) / step) * step
+    vals, counts = np.unique(v, return_counts=True)
+    bin_w = fx(step) - fx(0)
+    s = 0.115
+    while True:
+        m = max(1, int(bin_w / s))
+        if np.ceil(counts.max() / m) * s <= 3.9 or s < 0.03:
+            break
+        s *= 0.92
+    xs, ys, ts = np.zeros(1000), np.zeros(1000), np.zeros(1000)
+    czasy = np.sort(rng.uniform(0.6, 5.2, 1000))
+    kolejnosc = rng.permutation(1000)        # kropki spadają w losowej kolejności kolumn …
+    i = 0
+    przydzial = []
+    for val, c in zip(vals, counts):
+        for j in range(c):
+            xs[i] = fx(val) + ((j % m) - (m - 1) / 2) * s
+            ys[i] = YA + 0.16 + (j // m) * s
+            przydzial.append((val, j, i))
+            i += 1
+    # … ale w każdej kolumnie od dołu do góry (żadna kropka nie wisi w powietrzu)
+    los = czasy[kolejnosc]
+    for val in vals:
+        idx = [ii for vv, _, ii in przydzial if vv == val]
+        ts[idx] = np.sort(los[idx])
+    w_pasie = np.array([w.dol <= vv <= w.gora for vv, _, _ in przydzial])
+    kropki = ax.scatter([], [], s=(s * PT * 0.82) ** 2, color=FG, linewidths=0, zorder=3)
+    band = Rectangle((fx(w.dol), YA - 0.1), fx(w.gora) - fx(w.dol), 4.2, color=GREY, alpha=0, lw=0, zorder=1)
+    ax.add_patch(band)
+    band_txt = sc.tekst(W / 2, 0.75, f"moneta: średnio {pl(w.srodek)}%, 95 ze 100 wykresów w pasie "
+                        f"{pl(w.dol)}–{pl(w.gora)}%", 24, GREY, "Inter", alpha=0)
+    xt = float(fx(w.wynik))
+    trend, = ax.plot([], [], color=KROPKA[w.stan], lw=4, zorder=5, solid_capstyle="round")
+    trend_txt = sc.tekst(xt, 6.6, f"TREND: {pl(w.wynik)}%", 44, KROPKA[w.stan], alpha=0, zorder=6)
+    st, c_ = STEMPEL[w.stan]
+    stamp = Pieczatka(sc, xt + sc.szer(f"TREND: {pl(w.wynik)}%", 44) / 2 + 1.25, 6.6, st, c_, 28)
+    rgba = np.array(to_rgba(FG, 0.6))
+
+    def update(t):
+        u = np.clip((t - ts) / 0.45, 0, 1)
+        y = 7.1 - (7.1 - ys) * u ** 2
+        widac = t >= ts
+        kropki.set_offsets(np.column_stack([xs[widac], y[widac]]) if widac.any() else np.empty((0, 2)))
+        b = gladko(t, 6.0, 6.8)
+        band.set_alpha(0.25 * b)
+        band_txt.set_alpha(b)
+        cols = np.tile(rgba, (1000, 1))
+        cols[~w_pasie, 3] = 0.6 - 0.42 * b
+        cols[:, 3] *= np.clip(u * 4, 0, 1)
+        kropki.set_facecolors(cols[widac])
+        g = gladko(t, 7.4, 7.9)
+        if g > 0:
+            trend.set_data([xt, xt], [6.2, 6.2 - (6.2 - 1.55) * g])
+        else:
+            trend.set_data([], [])
+        trend_txt.set_alpha(gladko(t, 7.9, 8.3))
+        stamp.pokaz(t, 8.8)
+
+    return sc, update, 11.5
+
+
+# ============================================================
+# 4. TABLICA TREND : MONETA
+# ============================================================
+
+def fmt_cale(vals):
+    return proc0(vals[0])
+
+
+def fmt_trzy(vals):
+    return " · ".join(proc0(v)[:-1] for v in vals) + "%"
+
+
+def fmt_rok(vals):
+    return f"{pl(vals[0])}%"
+
+
+def rok_od(df: pd.DataFrame) -> str:
+    starty = pd.to_datetime(rynki_badania(df)["start"], errors="coerce").dropna()
+    return str(starty.min().year) if len(starty) else ""
+
+
+def definicje_zrodlo(D):
+    """Runda 3: wynik wszystkich rynków z --szeroki, a bez niego z 5 rynków."""
+    try:
+        sz = D.sz()
+        return sz, len(rynki_badania(sz))
+    except Brak:
+        s5 = D.s5()
+        return s5, n_w_puli_5(s5)
+
+
+def rundy_dane(D, ile: int) -> list:
+    rows = []
+    if ile >= 1:
+        r = wiersz(D.s5(), ZLOTO_5)
+        w = wynik(r)
+        rows.append(dict(trend=[w.wynik], moneta=[w.srodek], fmt=fmt_cale, stan=w.stan,
+                         sub=f"trend z książki · złoto {str(r['start'])[:4]}–{str(r['koniec'])[:4]}"))
+    if ile >= 2:
+        sz = D.sz()
+        w = wynik(wiersz(sz, POOLED))
+        od = rok_od(sz)
+        rows.append(dict(trend=[w.wynik], moneta=[w.srodek], fmt=fmt_cale, stan=w.stan,
+                         sub=count_text(len(rynki_badania(sz)), "rynek", "rynki", "rynków") + (f" od {od} roku" if od else "")))
+    if ile >= 3:
+        src, _ = definicje_zrodlo(D)
+        ws = [wynik(wiersz(src, POOLED, d)) for d, _, _ in DEFINICJE]
+        st = [x.stan for x in ws]
+        stan = 1 if st.count(1) >= 2 else -1 if st.count(-1) >= 2 else 0
+        rows.append(dict(trend=[x.wynik for x in ws], moneta=[x.srodek for x in ws], fmt=fmt_trzy, stan=stan,
+                         sub="4 tygodnie · SMA 200 · rok temu"))
+    if ile >= 4:
+        w = ts_wynik(ts_wiersz(D.ts(), TS_MONETA))
+        rows.append(dict(trend=[w.wynik], moneta=[w.srodek], fmt=fmt_rok, stan=w.stan,
+                         sub="momentum 12 mies. · zysk na rok"))
+    return rows
+
+
+class Tablica:
+    Y = [6.05, 4.7, 3.35, 2.0]
+    HR = 1.1
+    XT, XM, XV = 7.0, 10.6, 13.55
+
+    def __init__(self, sc: Scena, rows: list):
+        self.sc, self.rows = sc, rows
+        self.tr = sc.tekst(6.95, 8.15, "TREND", 64, GREEN, ha="right")
+        self.l = sc.tekst(7.6, 8.15, "0", 72, FG, ha="right")
+        sc.tekst(8.0, 8.2, ":", 72, DIM)
+        self.p = sc.tekst(8.4, 8.15, "0", 72, FG, ha="left")
+        sc.tekst(9.05, 8.15, "MONETA", 64, FG, ha="left")
+        for x, s in [(self.XT, "trend"), (self.XM, "moneta"), (self.XV, "wynik rundy")]:
+            sc.tekst(x, 7.05, s, 20, GREY, "Inter")
+        self.r = []
+        for i, y in enumerate(self.Y):
+            pan = sc.panel(0.6, y - self.HR / 2, 14.8, self.HR, PANEL, r=0.14)
+            tyt = sc.tekst(0.95, y + 0.17, f"{i + 1}. {RUNDY[i]}", 30, ha="left")
+            sub = sc.tekst(0.95, y - 0.3, rows[i]["sub"] if i < len(rows) else "", 19, GREY, "Inter", ha="left")
+            q1 = sc.tekst(self.XT, y, "?", 46, DIM)
+            q2 = sc.tekst(self.XM, y, "?", 46, DIM)
+            sep = sc.tekst((self.XT + self.XM) / 2, y + 0.04, ":", 46, DIM)
+            el = dict(pan=pan, tyt=tyt, sub=sub, q1=q1, q2=q2, sep=sep)
+            if i < len(rows):
+                row = rows[i]
+                for key, x in (("trend", self.XT), ("moneta", self.XM)):
+                    final = row["fmt"](row[key])
+                    size = sc.dopasuj(final, 46, 2.6)
+                    w_f = sc.szer(final, size)
+                    el[key] = sc.tekst(x - w_f / 2, y, "", size, FG, ha="left")
+                s, c = WERDYKT[row["stan"]]
+                el["stamp"] = Pieczatka(sc, self.XV, y, s, c, 26)
+            self.r.append(el)
+        self.baner = sc.panel(2.2, 0.32, 11.6, 0.95, PANEL, alpha=0, r=0.2, ec=GREY, lw=2)
+        self.baner_txt = sc.tekst(W / 2, 0.8, self._podsumowanie(), 44, FG, alpha=0)
+
+    def _podsumowanie(self) -> str:
+        st = [r["stan"] for r in self.rows]
+        czesci = []
+        if st.count(0):
+            czesci.append(count_text(st.count(0), "remis", "remisy", "remisów"))
+        if st.count(1):
+            czesci.append(count_text(st.count(1), "wygrana trendu", "wygrane trendu", "wygranych trendu"))
+        if st.count(-1):
+            czesci.append(count_text(st.count(-1), "wygrana monety", "wygrane monety", "wygranych monety"))
+        return " · ".join(czesci).upper()
+
+    def update(self, t, plan, baner_t=None) -> None:
+        """plan[i] = (t_pojawienia, t_wpisania): -inf = już jest, inf = jeszcze nie."""
+        wygr, przegr = 0, 0
+        puls_l = puls_p = 0.0
+        for i, el in enumerate(self.r):
+            tp, tw = plan[i]
+            a = gladko(t, tp, tp + 0.4)
+            for k in ("pan", "tyt", "sep"):
+                el[k].set_alpha(a)
+            wpisane = t >= tw
+            el["q1"].set_alpha(a if not wpisane else 0)
+            el["q2"].set_alpha(a if not wpisane else 0)
+            el["sub"].set_alpha(gladko(t, tw, tw + 0.4) if tw > -INF else a)
+            if "trend" not in el:
+                continue
+            row = self.rows[i]
+            for key, t0 in (("trend", tw), ("moneta", tw + 0.5)):
+                u = 1.0 if tw == -INF else gladko(t, t0, t0 + 0.9)
+                el[key].set_text(row["fmt"]([v * u for v in row[key]]) if t >= t0 else "")
+            ts_ = tw + 1.6 if tw > -INF else -INF
+            el["stamp"].ustaw(1.0 if tw == -INF else lin(t, ts_, ts_ + 0.28))
+            if t >= ts_:
+                wygr += row["stan"] == 1
+                przegr += row["stan"] == -1
+                if row["stan"] == 1:
+                    puls_l = max(puls_l, 1 - lin(t, ts_, ts_ + 0.5))
+                if row["stan"] == -1:
+                    puls_p = max(puls_p, 1 - lin(t, ts_, ts_ + 0.5))
+        self.l.set_text(str(wygr))
+        self.p.set_text(str(przegr))
+        self.l.set_fontsize(72 * (1 + 0.25 * puls_l))
+        self.p.set_fontsize(72 * (1 + 0.25 * puls_p))
+        if baner_t is not None:
+            b = gladko(t, baner_t, baner_t + 0.5)
+            self.baner.set_alpha(b)
+            self.baner_txt.set_alpha(b)
+
+
+def _tablica(runda: int):
+    def scena(D):
+        rows = rundy_dane(D, 4 if runda == 5 else runda)
+        sc = Scena(dane=runda > 0)
+        tb = Tablica(sc, rows)
+        if runda == 0:
+            plan, sek = [(0.5 + 0.45 * i, INF) for i in range(4)], 5.0
+        elif runda == 5:
+            plan, sek = [(-INF, -INF)] * 4, 6.0
+        else:
+            plan = [(-INF, -INF) if i < runda - 1 else (-INF, 0.6) if i == runda - 1 else (-INF, INF)
+                    for i in range(4)]
+            sek = 5.5
+
+        def update(t):
+            tb.update(t, plan, 0.8 if runda == 5 else None)
+
+        return sc, update, sek
+    return scena
+
+
+def a_runda1_rynki(D):
+    df = D.s5()
+    rynki = [(ZLOTO_5, "ZŁOTO"), ("Bitcoin", "BITCOIN"), ("EURUSD", "EUR/USD")]
+    rows = [(wiersz(df, r), nazwa) for r, nazwa in rynki]
+    ws = [wynik(r) for r, _ in rows]
+    zakres = zakres_pct(*[x for w in ws for x in (w.dol, w.gora, w.wynik)], min_lo=30, min_hi=70, zapas=3)
+    sc = Scena(dane=True)
+    ax = sc.ax
+    sc.tekst(W / 2, 8.4, "RUNDA 1: TREND Z KSIĄŻKI NA TRZECH RYNKACH", 44)
+    elems = []
+    for k, ((row, nazwa), w) in enumerate(zip(rows, ws)):
+        y = 6.55 - 2.25 * k
+        t0 = 0.4 + 4.6 * k
+        nz = sc.tekst(0.6, y + 0.42, nazwa, 40, ha="left", alpha=0)
+        lata = sc.tekst(0.6, y - 0.2, f"{str(row['start'])[:4]}–{str(row['koniec'])[:4]} · "
+                        f"{count_text(w.n, 'sygnał', 'sygnały', 'sygnałów')}", 18, GREY, "Inter", ha="left", alpha=0)
+        cl = D.zamkniecia(row["rynek"], row["start"], row["koniec"])
+        mini = mnoz = None
+        if cl is not None and len(cl) > 10:
+            lg = np.log(cl.to_numpy())
+            idx = np.linspace(0, len(lg) - 1, 160).astype(int)
+            yy = (lg[idx] - lg[idx].min()) / max(lg[idx].max() - lg[idx].min(), 1e-9)
+            mini = Linia(ax, np.linspace(3.55, 6.15, 160), y - 0.55 + 1.15 * yy, color=FG, lw=2, zorder=3)
+            m = float(cl.iloc[-1] / cl.iloc[0])
+            mnoz = sc.tekst(6.45, y, f"×{pl(m, 0 if m >= 10 else 1)}", 40, GREEN if m >= 1.5 else GREY,
+                            ha="left", alpha=0)
+        os_ = OsWyniku(sc, y - 0.05, zakres, 8.4, 15.2, w, stempel_x=14.35)
+        elems.append((t0, nz, lata, mini, mnoz, os_))
+
+    def update(t):
+        for t0, nz, lata, mini, mnoz, os_ in elems:
+            nz.set_alpha(gladko(t, t0, t0 + 0.3))
+            lata.set_alpha(gladko(t, t0 + 0.1, t0 + 0.4))
+            if mini is not None:
+                mini.do(lin(t, t0 + 0.2, t0 + 1.2))
+                mnoz.set_alpha(gladko(t, t0 + 1.2, t0 + 1.5))
+            os_.update(t, t0 + 1.5, t0 + 1.9, t0 + 2.6, t0 + 3.3)
+
+    return sc, update, 15.0
+
+
+def a_definicje(D):
+    src, n = definicje_zrodlo(D)
+    ws = [wynik(wiersz(src, POOLED, d)) for d, _, _ in DEFINICJE]
+    zakres = zakres_pct(*[x for w in ws for x in (w.dol, w.gora, w.wynik)], min_lo=40, min_hi=60, zapas=2)
+    sc = Scena(dane=True)
+    sc.tekst(W / 2, 8.3, "RUNDA 3: INNE DEFINICJE TRENDU", 48)
+    sc.tekst(W / 2, 7.6, f"{count_text(n, 'rynek', 'rynki', 'rynków')} razem · szary pas = 95% wykresów z monety",
+             24, GREY, "Inter")
+    elems = []
+    for k, ((_, tyt, opis), w) in enumerate(zip(DEFINICJE, ws)):
+        y = 6.0 - 2.15 * k
+        t0 = 0.5 + 3.3 * k
+        a = sc.tekst(0.6, y + 0.3, tyt, 40, ha="left", alpha=0)
+        b = sc.tekst(0.6, y - 0.3, opis, 20, GREY, "Inter", ha="left", alpha=0)
+        os_ = OsWyniku(sc, y - 0.05, zakres, 7.6, 15.2, w, krok=5, stempel_x=14.35)
+        elems.append((t0, a, b, os_))
+
+    def update(t):
+        for t0, a, b, os_ in elems:
+            a.set_alpha(gladko(t, t0, t0 + 0.3))
+            b.set_alpha(gladko(t, t0 + 0.1, t0 + 0.4))
+            os_.update(t, t0 + 0.5, t0 + 0.8, t0 + 1.4, t0 + 1.9)
+
+    return sc, update, 0.5 + 3.3 * 2 + 4.0
+
+
+def a_regula_funduszy(D):
+    sc = Scena()
+    ax = sc.ax
+    knots = [(0, 0.0), (24, 0.35), (34, 0.42), (46, 0.05), (54, 0.0), (62, 0.12), (84, 0.45)]
+    m = np.arange(85)
+    p = np.interp(m, *zip(*knots)) + np.r_[0, np.cumsum(np.random.default_rng(21).normal(0, 0.018, 84))] * 0.6
+    X0, X1, Y0, Y1 = 1.0, 15.0, 2.75, 6.75
+    fx = lambda v: X0 + (X1 - X0) * np.asarray(v) / 84  # noqa: E731
+    fy = lambda v: Y0 + (Y1 - Y0) * (np.asarray(v) - p.min()) / (p.max() - p.min())  # noqa: E731
+    poz = np.zeros(85)                      # pozycja w miesiącu m+1 z sygnału na koniec miesiąca m
+    poz[12:] = np.sign(p[12:] - p[:-12])
+    kol_seg = [FG if mm < 12 else GREEN if poz[mm] > 0 else RED for mm in range(84)]
+    segs = [np.array([[fx(mm), fy(p[mm])], [fx(mm + 1), fy(p[mm + 1])]]) for mm in range(84)]
+    lc = LineCollection([], linewidths=3.2, zorder=4, capstyle="round")
+    ax.add_collection(lc)
+    pasek = []
+    for mm in range(84):
+        r = Rectangle((fx(mm), 1.55), fx(1) - fx(0), 0.42, lw=0, alpha=0,
+                      color=DIM if mm < 12 else GREEN if poz[mm] > 0 else RED)
+        ax.add_patch(r)
+        pasek.append(r)
+    sc.tekst(X0, 1.2, "pozycja w następnym miesiącu", 18, GREY, "Inter", ha="left", va="top")
+    t_long = sc.tekst(4.3, 8.2, "WYŻEJ NIŻ ROK TEMU: KUPUJESZ", 36, GREEN, alpha=0.3)
+    t_short = sc.tekst(11.7, 8.2, "NIŻEJ NIŻ ROK TEMU: SPRZEDAJESZ", 36, RED, alpha=0.3)
+    kres, = ax.plot([], [], color=GREY, lw=2, ls=(0, (5, 4)), zorder=3)
+    strz, = ax.plot([], [], lw=3, zorder=5)
+    p_rok, = ax.plot([], [], "o", ms=12, color=GREY, zorder=6)
+    p_teraz, = ax.plot([], [], "o", ms=14, color=FG, mec=BG, mew=2, zorder=6)
+    t_12 = sc.tekst(0, 0, "12 MIESIĘCY", 20, GREY, "Inter", "semibold", alpha=0)
+    sc.tekst(W / 2, 0.45, "co miesiąc, na każdym rynku osobno; wielkość pozycji według zmienności · ilustracja",
+             18, GREY, "Inter")
+    T0, T1 = 0.8, 11.8
+
+    def update(t):
+        c = 84 * lin(t, T0, T1)
+        ci = int(np.floor(c))
+        s_ = [segs[mm] for mm in range(min(ci, 84))]
+        k_ = kol_seg[:min(ci, 84)]
+        if ci < 84 and c > ci:
+            r = c - ci
+            a, b = segs[ci]
+            s_.append(np.array([a, a + (b - a) * r]))
+            k_.append(kol_seg[ci])
+        lc.set_segments(s_)
+        lc.set_colors(k_)
+        for mm, r in enumerate(pasek):
+            r.set_alpha(0.85 * lin(c, mm, mm + 1))
+        if ci >= 12:
+            x_t, y_t, x_r, y_r = fx(ci), fy(p[ci]), fx(ci - 12), fy(p[ci - 12])
+            kolor = GREEN if p[ci] > p[ci - 12] else RED
+            kres.set_data([x_r, x_t], [y_r, y_r])
+            strz.set_data([x_t, x_t], [y_r, y_t])
+            strz.set_color(kolor)
+            p_rok.set_data([x_r], [y_r])
+            p_teraz.set_data([x_t], [y_t])
+            t_12.set_position(((x_r + x_t) / 2, y_r + (-0.3 if y_t >= y_r else 0.3)))   # po stronie bez linii
+            t_12.set_alpha(1)
+            t_long.set_alpha(1.0 if kolor == GREEN else 0.3)
+            t_short.set_alpha(1.0 if kolor == RED else 0.3)
+        else:
+            for e in (kres, strz, p_rok, p_teraz):
+                e.set_data([], [])
+            t_12.set_alpha(0)
+
+    return sc, update, 14.5
+
+
+class Kapital:
+    """Kapitał reguły z badań (skala logarytmiczna): zielona reguła, szary pas monety, szara linia zawsze long."""
+    X0, X1, Y0, Y1 = 1.6, 15.3, 1.3, 7.0
+
+    def __init__(self, sc: Scena, kap: pd.DataFrame, n_rynkow):
+        self.sc, self.k = sc, kap
+        ax = sc.ax
+        n = len(kap)
+        self.xs = self.X0 + (self.X1 - self.X0) * np.arange(n) / (n - 1)
+        cols = ["tsmom", "zawsze_long", "moneta_pas_dol", "moneta_pas_gora"]
+        lo, hi = np.log10(kap[cols].min().min()), np.log10(kap[cols].max().max())
+        pad = (hi - lo) * 0.04
+        self.lo, self.hi = lo - pad, hi + pad
+        for v in [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]:
+            if self.lo <= np.log10(v) <= self.hi:
+                y = self.fy(v)
+                ax.plot([self.X0, self.X1], [y, y], color="#1F242B", lw=1.2, zorder=0)
+                sc.tekst(self.X0 - 0.12, y, f"{v:g}×".replace(".", ","), 18, GREY, "Inter", ha="right")
+        lata = np.asarray(kap.index.year)
+        for rok in range(lata.min(), lata.max() + 1):
+            if rok % 5 == 0:
+                i = int(np.argmax(lata == rok))
+                sc.tekst(self.xs[i], self.Y0 - 0.32, str(rok), 18, GREY, "Inter")
+        tyt = "MOMENTUM 12 MIESIĘCY" + (f" · {count_text(n_rynkow, 'RYNEK', 'RYNKI', 'RYNKÓW')}" if n_rynkow else "")
+        sc.tekst(self.X0, 8.3, tyt, 44, ha="left")
+        sc.tekst(self.X0, 7.65, "kapitał jako wielokrotność startu · skala logarytmiczna · bez kosztów", 22, GREY,
+                 "Inter", ha="left")
+        dol, gora = self.fy(kap["moneta_pas_dol"].to_numpy()), self.fy(kap["moneta_pas_gora"].to_numpy())
+        self.band = Polygon(np.column_stack([np.r_[self.xs, self.xs[::-1]], np.r_[dol, gora[::-1]]]),
+                            closed=True, color=GREY, alpha=0, lw=0, zorder=2)
+        ax.add_patch(self.band)
+        self.lg = Linia(ax, self.xs, self.fy(kap["zawsze_long"].to_numpy()), color=GREY, lw=2.6, zorder=3)
+        self.ts = Linia(ax, self.xs, self.fy(kap["tsmom"].to_numpy()), color=GREEN, lw=3.6, zorder=4)
+        self.leg = []
+        for i, (opis, kol, typ) in enumerate([("reguła na prawdziwych rynkach", GREEN, "linia"),
+                                              ("95% wykresów z monety (ta sama reguła)", GREY, "pas"),
+                                              ("zawsze long", GREY, "linia")]):
+            y = self.Y1 - 0.3 - 0.48 * i
+            if typ == "linia":
+                znak_, = ax.plot([self.X0 + 0.3, self.X0 + 0.9], [y, y], color=kol, lw=3.6 if i == 0 else 2.6)
+            else:
+                znak_ = Rectangle((self.X0 + 0.3, y - 0.13), 0.6, 0.26, color=kol, alpha=0.4, lw=0)
+                ax.add_patch(znak_)
+            tx = sc.tekst(self.X0 + 1.1, y, opis, 22, FG, "Inter", ha="left")
+            self.leg.append((znak_, tx, 0.4 if typ == "pas" else 1.0))
+        r_ts, r_lg = zwrot_roczny(kap["tsmom"]), zwrot_roczny(kap["zawsze_long"])
+        self.ts_txt = sc.tekst(self.X1, self.fy(kap["tsmom"].iloc[-1]) - 0.42, f"{pl(r_ts)}% rocznie", 34, GREEN,
+                               ha="right", alpha=0, zorder=6)
+        self.lg_txt = sc.tekst(self.X1, self.fy(kap["zawsze_long"].iloc[-1]) + 0.4, f"zawsze long: {pl(r_lg)}% rocznie",
+                               30, GREY, ha="right", alpha=0, zorder=6)
+        self.r_ts, self.r_lg = r_ts, r_lg
+
+    def fy(self, v):
+        return self.Y0 + (self.Y1 - self.Y0) * (np.log10(v) - self.lo) / (self.hi - self.lo)
+
+    def x_miesiaca(self, okres: str) -> float:
+        i = self.k.index.get_indexer([pd.Period(okres, freq="M")])[0]
+        if i < 0:
+            raise Brak(f"w tsmom_kapital.csv brak miesiąca {okres}")
+        return float(self.xs[i])
+
+    def legenda(self, i: int, a: float) -> None:
+        z, tx, amax = self.leg[i]
+        z.set_alpha(a * amax)
+        tx.set_alpha(a)
+
+    def stan(self, t, ts=1.0, band=0.0, lg=0.0, ts_txt=0.0, lg_txt=0.0) -> None:
+        self.ts.do(ts)
+        self.lg.do(lg)
+        self.band.set_alpha(0.32 * band)
+        self.legenda(0, 1.0 if ts > 0 else 0.0)
+        self.legenda(1, band)
+        self.legenda(2, 1.0 if lg > 0 else 0.0)
+        self.ts_txt.set_alpha(ts_txt)
+        self.lg_txt.set_alpha(lg_txt)
+
+
+def a_kapital_regula(D):
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+
+    def update(t):
+        k.stan(t, ts=lin(t, 0.5, 7.5), ts_txt=gladko(t, 7.9, 8.4))
+
+    return sc, update, 10.5
+
+
+def a_kapital_moneta(D):
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+
+    def update(t):
+        k.stan(t, band=gladko(t, 0.5, 1.8), ts_txt=1.0)
+
+    return sc, update, 7.0
+
+
+def a_kapital_long(D):
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+
+    def update(t):
+        k.stan(t, band=1.0, lg=lin(t, 0.5, 6.5), ts_txt=1.0, lg_txt=gladko(t, 6.8, 7.3))
+
+    return sc, update, 9.5
+
+
+def a_kapital_2008(D):
+    kap = D.kap()
+    eq_ts, eq_lg = kap["tsmom"], kap["zawsze_long"]
+    try:
+        r08 = float(eq_ts.loc[pd.Period("2008-12", "M")] / eq_ts.loc[pd.Period("2007-12", "M")] - 1) * 100
+        l08 = float(eq_lg.loc[pd.Period("2008-12", "M")] / eq_lg.loc[pd.Period("2007-12", "M")] - 1) * 100
+    except KeyError:
+        raise Brak("w tsmom_kapital.csv brak lat 2007–2008")
+    if r08 <= 0:
+        raise Brak(f"w 2008 reguła straciła ({pl(r08)}%): wytnij zdanie o 2008 z rundy 4")
+    po = kap[kap.index >= pd.Period("2009-01", "M")]
+    od09 = zwrot_roczny(po["tsmom"] / eq_ts.loc[pd.Period("2008-12", "M")])
+    print(f"  2008: reguła {znak(r08)}%, zawsze long {znak(l08)}%; od 2009 reguła {pl(od09)}% rocznie "
+          f"(całość {pl(zwrot_roczny(eq_ts))}%)")
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+    ax = sc.ax
+    xa, xb = k.x_miesiaca("2008-01"), k.x_miesiaca("2008-12")
+    pas08 = Rectangle((xa, k.Y0), xb - xa, k.Y1 - k.Y0, color=FG, alpha=0, lw=0, zorder=1)
+    ax.add_patch(pas08)
+    xm = (xa + xb) / 2
+    t08 = sc.tekst(xm, k.Y1 + 0.25, "2008", 32, alpha=0)
+    y_txt = k.Y0 + 0.45
+    w1 = sc.tekst(xm + 0.25, y_txt + 0.45, f"reguła {znak(r08, 0)}%", 26, GREEN, ha="left", alpha=0, zorder=7)
+    w2 = sc.tekst(xm + 0.25, y_txt, f"zawsze long {znak(l08, 0)}%", 26, GREEN if l08 >= 0 else RED, ha="left",
+                  alpha=0, zorder=7)
+    x9 = k.x_miesiaca("2009-01")
+    v = k.fy(po["tsmom"].to_numpy())
+    ramka = Rectangle((x9, v.min() - 0.15), k.X1 - x9, v.max() - v.min() + 0.3, fc="none", ec=GREEN, lw=2,
+                      ls=(0, (5, 4)), alpha=0, zorder=5)
+    ax.add_patch(ramka)
+    t09 = sc.tekst(k.X1, v.min() - 0.5, f"od 2009: {pl(od09)}% rocznie", 26, GREEN, "Inter", "semibold",
+                   ha="right", alpha=0, zorder=7)
+
+    def update(t):
+        k.stan(t, band=1.0, lg=1.0, ts_txt=1.0 - gladko(t, 0.3, 0.6), lg_txt=1.0 - gladko(t, 0.3, 0.6))
+        a = gladko(t, 0.5, 1.1)
+        pas08.set_alpha(0.08 * a)
+        t08.set_alpha(a)
+        w1.set_alpha(gladko(t, 1.1, 1.5))
+        w2.set_alpha(gladko(t, 1.4, 1.8))
+        b = gladko(t, 4.5, 5.1)
+        ramka.set_alpha(b)
+        t09.set_alpha(b)
+
+    return sc, update, 9.0
+
+
+def a_dwie_kontrole(D):
+    ts = D.ts()
+    lewa, prawa = ts_wynik(ts_wiersz(ts, TS_LOSOWY)), ts_wynik(ts_wiersz(ts, TS_MONETA))
+    real = lewa.wynik
+    sc = Scena(dane=True)
+    ax = sc.ax
+    wart = [0.0, real, lewa.dol, lewa.gora, prawa.dol, prawa.gora]
+    krok = 5 if max(wart) - min(wart) > 12 else 2
+    lo = krok * np.floor((min(wart) - 1.5) / krok)
+    hi = krok * np.ceil((max(wart) + 1.5) / krok)
+    Y0, Y1, XA = 1.35, 6.95, 1.7
+    fy = lambda v: Y0 + (Y1 - Y0) * (v - lo) / (hi - lo)  # noqa: E731
+    osie = []
+    for v in np.arange(lo, hi + 0.01, krok):
+        osie.append(ax.plot([XA, 15.3], [fy(v)] * 2, color="#1F242B" if v else DIM, lw=1.2 if v else 2, zorder=0)[0])
+        osie.append(sc.tekst(XA - 0.15, fy(v), f"{pl(v, 0)}%", 18, GREY, "Inter", ha="right"))
+    osie.append(sc.tekst(0.35, (Y0 + Y1) / 2, "zysk roczny przy tym samym ryzyku", 18, GREY, "Inter", rotation=90))
+    kolumny = []
+    for x, w, tyt, opis in [(5.6, lewa, "LOSOWY KIERUNEK CO MIESIĄC", "na prawdziwych wykresach"),
+                            (11.6, prawa, "TA SAMA REGUŁA NA WYKRESACH Z MONETY", "te same schody, bez pamięci")]:
+        a = sc.tekst(x, 8.15, tyt, 30, alpha=0)
+        b = sc.tekst(x, 7.62, opis, 20, GREY, "Inter", alpha=0)
+        band = Rectangle((x - 1.2, fy(w.dol)), 2.4, fy(w.gora) - fy(w.dol), color=GREY, alpha=0, lw=0, zorder=1)
+        ax.add_patch(band)
+        mid, = ax.plot([x - 1.2, x + 1.2], [fy(w.srodek)] * 2, color=FG, lw=2.5, alpha=0, zorder=2)
+        bt = sc.tekst(x - 1.35, fy(w.gora) - 0.05, f"moneta: {pl(w.dol)} … {pl(w.gora)}%", 18, GREY, "Inter",
+                      ha="right", va="top", alpha=0)
+        s, c = STEMPEL[w.stan]
+        st = Pieczatka(sc, x, 0.55, s, c, 28)
+        kolumny.append(dict(x=x, w=w, a=a, b=b, band=band, mid=mid, bt=bt, st=st))
+    kol = KROPKA[lewa.stan]
+    dot, = ax.plot([], [], "o", ms=30, color=kol, mec=BG, mew=3, zorder=6)
+    val = sc.tekst(0, 0, f"{pl(real)}%", 40, kol, ha="left", alpha=0, zorder=7)
+    kol2 = KROPKA[prawa.stan]
+    dot2, = ax.plot([], [], "o", ms=30, color=kol2, mec=BG, mew=3, zorder=6)
+    val2 = sc.tekst(0, 0, f"{pl(real)}%", 40, kol2, ha="left", alpha=0, zorder=7)
+
+    def kolumna(c, t, ta):
+        c["a"].set_alpha(gladko(t, ta, ta + 0.4))
+        c["b"].set_alpha(gladko(t, ta + 0.1, ta + 0.5))
+        b = gladko(t, ta + 0.7, ta + 1.3)
+        c["band"].set_alpha(0.35 * b)
+        c["mid"].set_alpha(0.9 * b)
+        c["bt"].set_alpha(b)
+
+    def update(t):
+        for e in osie:
+            e.set_alpha(gladko(t, 0.2, 0.6))
+        L, P = kolumny
+        kolumna(L, t, 0.3)
+        u = gladko(t, 2.2, 3.2)
+        if t >= 2.2:
+            y = fy(0) + (fy(real) - fy(0)) * u
+            dot.set_data([L["x"]], [y])
+            val.set_position((L["x"] + 0.45, y))
+            val.set_alpha(u)
+        else:
+            dot.set_data([], [])
+            val.set_alpha(0)
+        L["st"].pokaz(t, 3.6)
+        kolumna(P, t, 6.5)
+        g = gladko(t, 7.9, 8.9)
+        if t >= 7.9:
+            x = L["x"] + (P["x"] - L["x"]) * g
+            dot2.set_data([x], [fy(real)])
+            val2.set_position((x + 0.45, fy(real)))
+            val2.set_alpha(g)
+        else:
+            dot2.set_data([], [])
+            val2.set_alpha(0)
+        P["st"].pokaz(t, 9.4)
+
+    return sc, update, 13.0
+
+
+# ============================================================
+# 5. CO TO ZNACZY DLA CIEBIE · 6. ZAKOŃCZENIE
+# ============================================================
+
+def _rada(nr: int):
+    def scena(D):
+        sc = Scena()
+        tytul, opis = RADY[nr - 1]
+        size, lh, cps = 80, 1.08, 26.0
+        lines = zawijaj(sc, tytul, size, 11.2)
+        subs = zawijaj(sc, opis, 32, 11.2, "Inter")
+        h = len(lines) * lh + 0.25 + len(subs) * 0.55
+        y_top = 4.6 + h / 2
+        num = sc.tekst(2.05, 4.6, str(nr), 260, GREEN, alpha=0)
+        napisy, t0 = [], 0.6
+        for i, l in enumerate(lines):
+            n = Napis(sc, 3.75, y_top - 0.8 - i * lh, l, size, ha="left")
+            napisy.append((n, t0))
+            t0 = n.koniec(t0, cps) + 0.08
+        y_sub = y_top - 0.8 - (len(lines) - 1) * lh - 0.85
+        sub = [sc.tekst(3.78, y_sub - 0.55 * i, s, 32, GREY, "Inter", ha="left", va="baseline", alpha=0)
+               for i, s in enumerate(subs)]
+        t_sub = t0 + 0.3
+
+        def update(t):
+            u = lin(t, 0.15, 0.45)
+            num.set_alpha(u)
+            num.set_fontsize(260 * (1 + 0.2 * (1 - u) ** 2))
+            for n, ts_ in napisy:
+                n.pisz(t, ts_, cps)
+            for s in sub:
+                s.set_alpha(gladko(t, t_sub, t_sub + 0.5))
+
+        return sc, update, max(6.0, t_sub + 3.5)
+    return scena
+
+
+def a_rady_razem(D):
+    sc = Scena()
+    sc.tekst(W / 2, 8.25, "TRZY RADY", 54)
+    karty = []
+    for i, (tytul, opis) in enumerate(RADY):
+        y = 6.35 - 2.05 * i
+        els = [sc.panel(0.8, y - 0.85, 14.4, 1.7, PANEL, r=0.18),
+               sc.tekst(1.75, y, str(i + 1), 90, GREEN),
+               sc.tekst(2.75, y + 0.2, tytul, sc.dopasuj(tytul, 40, 12.2), ha="left"),
+               sc.tekst(2.77, y - 0.42, opis, 22, GREY, "Inter", ha="left")]
+        x0s = [e.get_x() if isinstance(e, FancyBboxPatch) else e.get_position()[0] for e in els]
+        karty.append((els, x0s, 0.4 + 0.8 * i))
+
+    def update(t):
+        for els, x0s, t0 in karty:
+            u = gladko(t, t0, t0 + 0.6)
+            for e, x0 in zip(els, x0s):
+                e.set_alpha(u)
+                e.set_x(x0 + (1 - u) * 3.0)
+
+    return sc, update, 7.0
+
+
+def a_pytanie(D):
+    sc = Scena()
+    size, cps = 110, 18.0
+    panel = sc.panel(1.0, 2.55, 14.0, 3.9, BG, alpha=0, r=0.3, zorder=0)
+    l1 = Napis(sc, W / 2, 4.95, "A ILE ZAROBIŁYBY", size)
+    l2 = Napis(sc, W / 2, 3.25, [("LOSOWE WEJŚCIA?", GREEN)], size)
+    kursor = Kursor(sc, size)
+    t1 = 0.4
+    t2 = l1.koniec(t1, cps) + 0.15
+
+    def update(t):
+        panel.set_alpha(0.85 * gladko(t, 0.0, 0.3))
+        k1 = l1.pisz(t, t1, cps)
+        k2 = l2.pisz(t, t2, cps)
+        if t < t2:
+            kursor.ustaw(t, l1, k1, t < l1.koniec(t1, cps))
+        else:
+            kursor.ustaw(t, l2, k2, t < l2.koniec(t2, cps))
+
+    return sc, update, l2.koniec(t2, cps) + 3.0
+
+
+def a_nastepny_rsi(D):
+    sc = Scena()
+    ax = sc.ax
+    sc.tekst(W / 2, 7.85, "NASTĘPNY ODCINEK", 34, GREY, "Inter", "semibold")
+    duzy = sc.tekst(W / 2, 5.45, "RSI", 230, alpha=0)
+    rng = np.random.default_rng(9)
+    n = 170
+    closes = 100 + np.cumsum(rng.normal(0, 0.8, n) + 1.5 * np.sin(np.arange(n) / 8.5))
+    r = np.array(rsi(list(closes), 14))[20:]
+    Y0, Y1, X0, X1 = 0.75, 3.35, 1.2, 14.8
+    fy = lambda v: Y0 + (Y1 - Y0) * np.asarray(v) / 100  # noqa: E731
+    xs = np.linspace(X0, X1, len(r))
+    for lvl, kol in ((70, RED), (30, GREEN)):
+        ax.plot([X0, X1], [fy(lvl)] * 2, color=kol, lw=1.8, ls=(0, (5, 4)), alpha=0.8)
+        sc.tekst(X1 + 0.15, fy(lvl), str(lvl), 18, kol, "Inter", ha="left")
+    kol = [RED if (a + b) / 2 > 70 else GREEN if (a + b) / 2 < 30 else FG for a, b in zip(r[:-1], r[1:])]
+    segs = [np.array([[xs[i], fy(r[i])], [xs[i + 1], fy(r[i + 1])]]) for i in range(len(r) - 1)]
+    lc = LineCollection([], linewidths=3, capstyle="round")
+    ax.add_collection(lc)
+
+    def update(t):
+        u = lin(t, 0.2, 0.5)
+        duzy.set_alpha(u)
+        duzy.set_fontsize(230 * (1 + 0.2 * (1 - u) ** 2))
+        k = int(len(segs) * lin(t, 0.9, 5.0))
+        lc.set_segments(segs[:k])
+        lc.set_colors(kol[:k])
+
+    return sc, update, 6.5
+
+
+# ============================================================
+# LISTA ANIMACJI
+# ============================================================
+
+Anim = namedtuple("Anim", "nazwa fn gdzie dane alfa", defaults=("", False))
+SCENY = [
+    Anim("0_01_cytaty", a_cytaty, "0. Pierwsze zdanie: trzy cytaty pisane na czarnym tle"),
+    Anim("0_02_tytul", a_tytul, "0. Po zagadce A/B, zamiast tytułu: TREND : MONETA"),
+    Anim("1_01_cytat_ksiazki", a_cytat_ksiazki, "1. „Podręcznik ujmuje to tak…”: cytat z Murphy'ego, s. 25"),
+    Anim("1_02_regula_abc", a_regula_abc,
+         "1. „Trend wzrostowy to coraz wyższe szczyty i dołki…”: A, B, C i zamknięcie nad B (ilustracja)",
+         "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("1_03_tp_sl", a_tp_sl, "1. „Z tego robię strategię…”: wejście, TP i SL po 3,4%, cena dochodzi do TP",
+         "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("2_01_longi_shorty", a_longi_shorty, "2. Zapas, gdyby raporty TV zawiodły: longi i shorty z badania",
+         "summary.csv (5 rynków)"),
+    Anim("2_02_schody", a_schody, "2. „Wytłumaczenie jest nudne…”: płaski i pochylony rynek, losowe longi (symulacja)"),
+    Anim("2_03_trend_czy_schody", a_trend_czy_schody, "2. Na dwóch raportach obok siebie: TREND CZY SCHODY?", "",
+         True),
+    Anim("3_01_jeden_dzien", a_jeden_dzien, "3. „Każda moneta to jeden prawdziwy dzień złota…”: jak powstaje dzień "
+         "z monety (ilustracja)"),
+    Anim("3_02_rzuty", a_rzuty, "3. Obok nagrania rzutów: 50 monet w kolejności rzutów, bez wykresu (nie zdradza "
+         "zagadki)", "rzuty.txt", True),
+    Anim("3_03_rzuty_wykres", a_rzuty_wykres, "3. Dopiero PO odpowiedz.png: wykres z monety rośnie świeca po "
+         "świecy", "rzuty.txt, okres.json, świece złota"),
+    Anim("3_04_pas", a_pas, "3. „Szary pas to wyniki 95 ze 100 wykresów z monety…”: 1000 kropek i wynik złota",
+         "summary.csv (5 rynków)"),
+    Anim("4_01_tablica_start", _tablica(0), "4. „Cztery rundy…”: pusta tablica TREND 0 : 0 MONETA"),
+    Anim("4_02_runda1_rynki", a_runda1_rynki, "4. Runda 1: złoto, Bitcoin, EUR/USD na tle pasa monety",
+         "summary.csv (5 rynków), świece dzienne"),
+    Anim("4_03_tablica_runda1", _tablica(1), "4. Koniec rundy 1", "summary.csv (5 rynków)"),
+    Anim("4_04_tablica_runda2", _tablica(2), "4. Koniec rundy 2, po 4_razem.mp4", "+ summary.csv z --szeroki"),
+    Anim("4_05_definicje", a_definicje, "4. Runda 3: trzy definicje po kolei",
+         "summary.csv z --szeroki (bez niego 5 rynków)"),
+    Anim("4_06_tablica_runda3", _tablica(3), "4. Koniec rundy 3", "+ summary.csv z --szeroki"),
+    Anim("4_07_regula_funduszy", a_regula_funduszy, "4. Runda 4, „Rynek wyżej niż rok temu, kupujesz…” (ilustracja)"),
+    Anim("4_08_kapital_regula", a_kapital_regula, "4. „Reguła zarabia: 10% rocznie”: sama zielona linia",
+         "tsmom_kapital.csv"),
+    Anim("4_09_dwie_kontrole", a_dwie_kontrole, "4. Lewa kolumna, cisza, potem prawa (wykresy z monety)",
+         "tsmom_podsumowanie.csv"),
+    Anim("4_10_kapital_moneta", a_kapital_moneta, "4. Opcjonalnie po 4_09: na kapitale pojawia się pas monety",
+         "tsmom_kapital.csv"),
+    Anim("4_11_kapital_zawsze_long", a_kapital_long, "4. „I ostatnie porównanie…”: dochodzi linia zawsze long",
+         "tsmom_kapital.csv"),
+    Anim("4_12_kapital_2008", a_kapital_2008, "4. „…w 2008 roku… zarabiała”, potem (opcjonalnie) lata od 2009",
+         "tsmom_kapital.csv"),
+    Anim("4_13_tablica_runda4", _tablica(4), "4. Koniec rundy 4 (wariant A albo B wychodzi z danych)",
+         "+ tsmom_podsumowanie.csv"),
+    Anim("4_14_tablica_koniec", _tablica(5), "4. „Cztery rundy, cztery remisy…”: tablica z podsumowaniem",
+         "jak 4_13"),
+    Anim("5_01_rada_1", _rada(1), "5. „Po pierwsze: porównaj swoją strategię z losowymi wejściami…”"),
+    Anim("5_02_rada_2", _rada(2), "5. „Po drugie: sprawdź drugą stronę…”"),
+    Anim("5_03_rada_3", _rada(3), "5. „Po trzecie: nie opieraj analizy na samym kierunku trendu…”"),
+    Anim("5_04_rady_razem", a_rady_razem, "5. Trzy rady na jednej planszy (na koniec segmentu albo zamiast trzech)"),
+    Anim("6_01_pytanie", a_pytanie, "6. „…zapytaj: a ile zarobiłyby losowe wejścia?” (na rząd monet)", "", True),
+    Anim("6_02_nastepny_rsi", a_nastepny_rsi, "6. „W następnym odcinku… RSI”"),
+]
+
+
+# ============================================================
+# ZAPIS
+# ============================================================
+
+def ffmpeg_ok() -> bool:
+    try:
+        import imageio_ffmpeg
+        matplotlib.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
+        return True
+    except ImportError:
+        return shutil.which("ffmpeg") is not None
+
+
+def _wideo(fig, update, n, path, codec, args, bitrate, alfa) -> None:
+    writer = FFMpegWriter(fps=FPS, codec=codec, bitrate=bitrate, extra_args=args)
+    with writer.saving(fig, str(path), dpi=100):
+        for k in range(n):
+            update(k / FPS)
+            if alfa:
+                writer.grab_frame(transparent=True)
+            else:
+                writer.grab_frame(facecolor=BG)
+    print(f"  {rel(path)}")
+
+
+def render(sc: Scena, update, sekundy: float, nazwa: str, alfa: bool = False) -> None:
+    n = int(round(sekundy * FPS))
+    if VIDEO:
+        _wideo(sc.fig, update, n, OUT / f"{nazwa}.mp4", "libx264", YUV_BT709, 12000, False)
+        if alfa:
+            _wideo(sc.fig, update, n, OUT / f"{nazwa}_alfa.mov", "prores_ks", ALFA_PRORES, -1, True)
+    update(sekundy)
+    sc.fig.savefig(OUT / f"{nazwa}.png", facecolor=BG)
+    print(f"  {rel(OUT / (nazwa + '.png'))}")
+    if alfa:
+        sc.fig.savefig(OUT / f"{nazwa}_alfa.png", transparent=True)
+        print(f"  {rel(OUT / (nazwa + '_alfa.png'))}")
+    plt.close(sc.fig)
+
+
+def lista() -> None:
+    print(__doc__.split("\n\n")[0])
+    print()
+    for a in SCENY:
+        dop = " [alfa]" if a.alfa else ""
+        print(f"{a.nazwa:28s} {a.gdzie}{dop}")
+        if a.dane:
+            print(f"{'':28s} dane: {a.dane}")
+
+
+def main():
+    global SZTUCZNE, VIDEO, OUT
+    flagi = {a for a in ARGV if a.startswith("--")}
+    wybor = [a for a in ARGV if not a.startswith("--")]
+    if "--lista" in flagi:
+        lista()
+        return
+    SZTUCZNE = "--sztuczne" in flagi
+    VIDEO = "--png" not in flagi
+    if VIDEO and not ffmpeg_ok():
+        sys.exit("Brak ffmpeg. Zainstaluj: pip install imageio-ffmpeg (albo dopisz --png).")
+    sceny = [a for a in SCENY if not wybor or any(a.nazwa.startswith(w) for w in wybor)]
+    if not sceny:
+        sys.exit("Nie ma takiej animacji. Lista: --lista")
+    if SZTUCZNE:
+        OUT = OUT / "sztuczne"
+    OUT.mkdir(parents=True, exist_ok=True)
+    D = Dane(SZTUCZNE)
+    print(f"Zapis do {rel(OUT)}:")
+    pominiete = []
+    for a in sceny:
+        print(a.nazwa)
+        try:
+            sc, update, sek = a.fn(D)
+        except Brak as e:
+            plt.close("all")
+            print(f"  POMINIĘTO: {e}")
+            pominiete.append((a.nazwa, str(e)))
+            continue
+        render(sc, update, sek, a.nazwa, a.alfa)
+    print(f"\nGotowe: {len(sceny) - len(pominiete)} z {len(sceny)}.")
+    if pominiete:
+        print("Pominięte (brak danych):")
+        for nazwa, powod in pominiete:
+            print(f"  {nazwa}: {powod}")
+
+
+if __name__ == "__main__":
+    main()

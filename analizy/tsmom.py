@@ -26,6 +26,7 @@ Uruchomienie (po event_study_trend.py --szeroki pliki z Yahoo są już na dysku)
     python analizy/tsmom.py
     python analizy/tsmom.py --sztuczne      # test bez danych
 Wyniki: nagrania/Trend/wyniki_tsmom/ (tsmom_podsumowanie.csv, tsmom_rynki.csv, tsmom_kapital.png,
+tsmom_kapital.csv: te same linie miesiąc po miesiącu, do animacji w trend_animacje.py,
 tsmom_dwie_kontrole.png: wynik na tle obu kontroli, tsmom_grupy.png: grupy rynków na tle monety).
 """
 from __future__ import annotations
@@ -215,14 +216,28 @@ def main():
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "tsmom_podsumowanie.csv", index=False)
     pd.DataFrame(rynki_rows).to_csv(out / "tsmom_rynki.csv", index=False)
-    wykres(ts_p, portfel("Zawsze long")[0], portfel("Wykresy z monety"), out / "tsmom_kapital.png",
-           len(grupa_of))
+    lg_p, coin_p = portfel("Zawsze long")[0], portfel("Wykresy z monety")
+    wykres(ts_p, lg_p, coin_p, out / "tsmom_kapital.png", len(grupa_of))
+    zapisz_kapital(ts_p, lg_p, coin_p, out / "tsmom_kapital.csv")
     wykresy_sharpe(summary, grupa_of, out)
 
     print()
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         print(summary.to_string(index=False))
     print(f"\nWyniki: {out}")
+
+
+def zapisz_kapital(ts: pd.Series, lg: pd.Series, coin: pd.DataFrame, path: Path) -> None:
+    """Kapitał miesiąc po miesiącu (wielokrotność startu), te same linie co na tsmom_kapital.png:
+    reguła, zawsze long i pas 95% wykresów z monety. Czyta go narzedzia/plansze_objasniajace/trend_animacje.py."""
+    eq = lambda s: np.exp(np.log1p(s.fillna(0)).cumsum())  # noqa: E731
+    c = np.exp(np.log1p(coin.fillna(0)).cumsum())
+    df = pd.DataFrame({"tsmom": eq(ts), "zawsze_long": eq(lg),
+                       "moneta_pas_dol": c.quantile(0.025, axis=1), "moneta_mediana": c.median(axis=1),
+                       "moneta_pas_gora": c.quantile(0.975, axis=1)})
+    df.index = df.index.astype(str)
+    df.index.name = "miesiac"
+    df.round(6).to_csv(path)
 
 
 def wykres(ts: pd.Series, lg: pd.Series, coin: pd.DataFrame, path: Path, n_rynkow: int) -> None:

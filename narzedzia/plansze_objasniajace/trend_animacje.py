@@ -994,6 +994,147 @@ def a_trend_czy_schody(D):
     return sc, update, 4.5
 
 
+class PanelWyscigu:
+    """Połowa ekranu: wykres rysowany dzień po dniu i trzy longi z wyścigiem do TP albo SL (po a%)."""
+
+    def __init__(self, sc: Scena, X0, X1, knots, wejscia, a_pct, seed, abc=None):
+        days = np.arange(knots[-1][0] + 1)
+        kd, kp = zip(*knots)
+        p = np.interp(days, kd, kp) + np.random.default_rng(seed).normal(0, 0.22, len(days))
+        p[list(kd)] = kp
+        for (d0, p0), (d1, p1) in zip(knots[:-1], knots[1:]):
+            p[d0 + 1:d1] = np.clip(p[d0 + 1:d1], min(p0, p1) + 0.1, max(p0, p1) - 0.1)
+        a = a_pct / 100
+        x = np.log(p)
+        self.rundy = []
+        for e in wejscia:
+            d = x[e + 1:] - x[e]
+            hit = np.flatnonzero(np.abs(d) >= a)
+            if not hit.size:
+                raise ValueError("wyścig bez rozstrzygnięcia w ilustracji")
+            self.rundy.append((e, e + 1 + hit[0], bool(d[hit[0]] > 0)))
+        self.p, self.N = p, len(days)
+        lo = min(p.min(), min(p[e] * np.exp(-a) for e in wejscia)) - 0.6
+        hi = max(p.max(), max(p[e] * np.exp(a) for e in wejscia)) + 0.6
+        self.fx = lambda d: X0 + (X1 - X0) * np.asarray(d) / (self.N - 1)
+        self.fy = lambda v: 1.75 + (np.asarray(v) - lo) / (hi - lo) * 4.75
+        fx, fy, ax = self.fx, self.fy, sc.ax
+        self.linia = Linia(ax, fx(days), fy(p), color=FG, lw=3.0, zorder=4)
+        self.el = []
+        for e, h, won in self.rundy:
+            tp, sl = p[e] * np.exp(a), p[e] * np.exp(-a)
+            ztp = Rectangle((fx(e), fy(p[e])), fx(h) - fx(e), fy(tp) - fy(p[e]), color=GREEN, alpha=0, lw=0, zorder=1)
+            zsl = Rectangle((fx(e), fy(sl)), fx(h) - fx(e), fy(p[e]) - fy(sl), color=RED, alpha=0, lw=0, zorder=1)
+            ax.add_patch(ztp)
+            ax.add_patch(zsl)
+            ltp, = ax.plot(fx([e, h]), fy([tp, tp]), color=GREEN, lw=2, alpha=0, zorder=2)
+            lsl, = ax.plot(fx([e, h]), fy([sl, sl]), color=RED, lw=2, alpha=0, zorder=2)
+            wej, = ax.plot([fx(e)], [fy(p[e])], "o", ms=15, color=GREEN, mec=BG, mew=2.5, zorder=7, alpha=0)
+            kol = GREEN if won else RED
+            yh = fy(p[h])
+            znak_ = sc.tekst(fx(h), yh + (0.55 if won else -0.55), "✓" if won else "✗", 40, kol, "DejaVu Sans",
+                             "bold", alpha=0, zorder=8)
+            kropka, = ax.plot([fx(h)], [yh], "o", ms=13, color=kol, mec=BG, mew=2, zorder=7, alpha=0)
+            self.el.append(dict(z=[ztp, zsl], l=[ltp, lsl], wej=wej, znak=znak_, kropka=kropka, won=won))
+        self.abc = []
+        if abc:
+            for trojka, bdo in abc:
+                pk = []
+                for d, lit, gora in zip(trojka, "ABC", (False, True, False)):
+                    xx, yy = fx(d), fy(p[d])
+                    kol = FG if gora else GREEN
+                    dot, = ax.plot([xx], [yy], "o", ms=11, color=kol, mec=BG, mew=2, zorder=6, alpha=0)
+                    lt = sc.tekst(xx, yy + (0.42 if gora else -0.42), lit, 30, kol, alpha=0, zorder=6)
+                    pk.append((d, [dot, lt]))
+                bl, = ax.plot(fx([trojka[1], bdo]), fy([p[trojka[1]]] * 2), color=GREY, lw=1.8,
+                              ls=(0, (5, 4)), alpha=0, zorder=2)
+                self.abc.append((pk, trojka[1], bl))
+        self.licznik = sc.tekst((X0 + X1) / 2, 0.95, "", 40, GREY)
+
+    def dzien(self, t, starty, T_WEJ, T_STOP, T_HIT, T_KON):
+        ts, ds = [0.0], [0.0]
+        for (e, h, _), s0 in zip(self.rundy, starty):
+            ts += [s0, s0 + T_WEJ, s0 + T_STOP, s0 + T_HIT]
+            ds += [ds[-1], e, e, h]
+        ts.append(T_KON)
+        ds.append(self.N - 1)
+        return float(np.interp(t, ts, ds))
+
+    def update(self, t, starty, T_WEJ, T_STOP, T_HIT, T_KON, t_zony):
+        d = self.dzien(t, starty, T_WEJ, T_STOP, T_HIT, T_KON)
+        self.linia.do(d / (self.N - 1))
+        for pk, b, bl in self.abc:
+            for dd, els in pk:
+                for e_ in els:
+                    e_.set_alpha(1.0 if d >= dd + 0.5 else 0.0)
+            bl.set_alpha(0.9 if d >= b + 2 else 0.0)
+        n = wy = 0
+        for (e, h, won), s0, el in zip(self.rundy, starty, self.el):
+            el["wej"].set_alpha(1.0 if d >= e else 0.0)
+            z = gladko(t, s0 + t_zony, s0 + t_zony + 0.35)
+            for r in el["z"]:
+                r.set_alpha(0.15 * z)
+            for ln in el["l"]:
+                ln.set_alpha(0.9 * z)
+            th = s0 + T_HIT
+            el["kropka"].set_alpha(1.0 if t >= th else 0.0)
+            u = lin(t, th, th + 0.3)
+            el["znak"].set_alpha(u)
+            el["znak"].set_fontsize(40 * (1 + 0.6 * (1 - u) ** 2))
+            if t >= th:
+                n += 1
+                wy += won
+        self.licznik.set_text(f"TRAFIONE: {wy} Z {n}" if n else "")
+        self.licznik.set_color(FG if n else GREY)
+
+
+def a_moneta_kontra_abc(D):
+    """Lewa połowa: moneta decyduje o kupnie. Prawa: A-B-C z książki. Obie: TP = SL = próg, wynik 2 z 3."""
+    a_pct = _prog_zlota(D)
+    sc = Scena()
+    ax = sc.ax
+    L0, L1, R0, R1 = 0.6, 7.5, 8.5, 15.4
+    ax.plot([W / 2, W / 2], [0.6, 8.6], color=DIM, lw=2)
+    sc.tekst((L0 + L1) / 2, 8.2, "RZUT MONETĄ", 46)
+    sc.tekst((L0 + L1) / 2, 7.6, "orzeł = kupuję", 22, GREY, "Inter")
+    sc.tekst((R0 + R1) / 2, 8.2, "TREND Z KSIĄŻKI", 46)
+    sc.tekst((R0 + R1) / 2, 7.6, "A-B-C, zamknięcie nad B = kupuję", 22, GREY, "Inter")
+    sc.tekst(W / 2, 0.25, f"ilustracja · tylko longi · TP i SL po {pl(a_pct)}%", 16, GREY, "Inter")
+    lewa = PanelWyscigu(sc, L0, L1, [
+        (0, 100), (5, 98.8), (9, 99.6), (13, 98.4), (18, 101.4), (24, 103.4),
+        (28, 101.2), (33, 103.3), (38, 102.4), (42, 101.0), (48, 98.8),
+        (53, 100.3), (58, 99.3), (64, 100.6), (69, 99.6), (75, 102.8), (81, 104.3), (84, 103.6)],
+        [9, 38, 64], a_pct, seed=11)
+    prawa = PanelWyscigu(sc, R0, R1, [
+        (0, 100), (4, 97.6), (10, 101.3), (15, 99.2), (19, 101.8), (26, 105.6),
+        (30, 102.9), (36, 106.8), (41, 104.7), (45, 107.2), (50, 105.0), (55, 103.3),
+        (59, 102.4), (64, 105.9), (69, 103.9), (73, 106.4), (80, 110.2), (84, 109.6)],
+        [19, 45, 73], a_pct, seed=5,
+        abc=[((4, 10, 15), 19), ((30, 36, 41), 45), ((59, 64, 69), 73)])
+    monety = [Moneta(ax, lewa.fx(e), 7.0, 0.3, "O", size=24) for e, _, _ in lewa.rundy]
+    ringi = [ax.plot([], [], "o", mfc="none", mec=GREEN, mew=3, zorder=7)[0] for _ in range(2)]
+    T0, RUNDA = 0.8, 4.6
+    T_WEJ, T_STOP, T_HIT = 1.7, 2.8, 4.0
+    starty = [T0 + RUNDA * i for i in range(3)]
+    T_KON = starty[-1] + RUNDA
+
+    def update(t):
+        lewa.update(t, starty, T_WEJ, T_STOP, T_HIT, T_KON, 2.1)
+        prawa.update(t, starty, T_WEJ, T_STOP, T_HIT, T_KON, 1.9)
+        for m, s0 in zip(monety, starty):
+            m.update(t, s0 + T_WEJ - 0.05, 0.5, 0.35)
+        for ring, panel in zip(ringi, (lewa, prawa)):
+            ring.set_data([], [])
+            for (e, _, _), s0 in zip(panel.rundy, starty):
+                u = lin(t, s0 + T_WEJ, s0 + T_WEJ + 0.7)
+                if 0 < u < 1:
+                    ring.set_data([panel.fx(e)], [panel.fy(panel.p[e])])
+                    ring.set_markersize(15 + 45 * u)
+                    ring.set_alpha(1 - u)
+
+    return sc, update, T_KON + 2.0
+
+
 # ============================================================
 # 3. PIĘĆDZIESIĄT MONET
 # ============================================================
@@ -1844,6 +1985,8 @@ SCENY = [
     Anim("2_02_schody", a_schody, "2. „Wytłumaczenie jest nudne…”: płaski i pochylony rynek, losowe longi (symulacja)"),
     Anim("2_03_trend_czy_schody", a_trend_czy_schody, "2. Na dwóch raportach obok siebie: TREND CZY SCHODY?", "",
          True),
+    Anim("2_04_moneta_kontra_abc", a_moneta_kontra_abc, "2. Po losowych wejściach: po lewej 3 rzuty monetą i long, "
+         "po prawej 3 trendy A-B-C i long, obie strony 2 z 3 (ilustracja)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("3_01_jeden_dzien", a_jeden_dzien, "3. „Każda moneta to jeden prawdziwy dzień złota…”: jak powstaje dzień "
          "z monety (ilustracja)"),
     Anim("3_02_rzuty", a_rzuty, "3. Obok nagrania rzutów: 50 monet w kolejności rzutów, bez wykresu (nie zdradza "

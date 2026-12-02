@@ -227,6 +227,11 @@ def animuj(fig, segs, cel: Path, video: bool):
                 update(k / FPS)
                 writer.grab_frame(facecolor=T.BG)
         print(f"  {cel.with_suffix('.mp4')}  ({czas:.0f} s)")
+        # Stara nazwa sprzed 2026-11-26 bywa w timeline DaVinci: jeśli jest, nadpisujemy ją tą samą treścią.
+        stary = cel.parent / "zasady_animacja.mp4"
+        if stary.exists():
+            shutil.copyfile(cel.with_suffix(".mp4"), stary)
+            print(f"  {stary}  (stara nazwa, nadpisana)")
     else:
         update(czas)
         fig.savefig(cel.parent / "zasady_animacja.png", facecolor=T.BG)

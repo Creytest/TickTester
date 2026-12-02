@@ -509,54 +509,74 @@ def ema9():
 
 # ───────────────────────── 06 RSI 6 (80/20) ─────────────────────────
 def rsi6():
-    H, n = 8, 34
+    # Kolejność kroków = narracja: kupno po powrocie spod 20, sprzedaż po powrocie znad 80,
+    # SL za świecą sygnałową (long: pod low, short: nad high), TP dwa razy dalej niż SL.
+    H, n = 8, 46
     N = H + n
-    cl = path([(0, 110), (H, 110), (H + 4, 109), (H + 11, 100), (H + 12, 99.6), (H + 13, 101.3), (H + 20, 106),
-               (H + 22, 105), (H + 30, 110), (H + 33, 111)], N, 0.35)
+    cl = path([(0, 110), (H, 110), (H + 4, 109), (H + 10, 100.5), (H + 11, 100), (H + 12, 101.3), (H + 18, 106),
+               (H + 20, 105.5), (H + 27, 113), (H + 29, 113.5), (H + 30, 112), (H + 36, 106), (H + 39, 103)], N, 0.35)
     Ball = bars_from(cl, wick=0.45)
     r = rsi(cl, 6)[H:]
     B = Ball[H:]
-    SIG = next(i for i in range(H and 1, n) if r[i] > 20 and r[i - 1] <= 20)
-    o, h, l, c = B[SIG]
-    B[SIG] = (o, h, min(l, o - 0.9), c)
-    entry, sl = c, B[SIG][2]
-    tp = entry + 2 * (entry - sl)
-    EXIT = next(i for i in range(SIG + 1, n) if B[i][1] >= tp)
-    B[EXIT] = (B[EXIT][0], tp + 0.4, B[EXIT][2], max(B[EXIT][3], tp - 0.2))
-    n = EXIT + 1
-    lo, hi = ylim_of(B, n, pad=0.12)
+    LS = next(i for i in range(1, n) if r[i] > 20 and r[i - 1] <= 20)            # sygnał kupna
+    SS = next(i for i in range(LS + 1, n) if r[i] < 80 and r[i - 1] >= 80)       # sygnał sprzedaży
+    o, h, l, c = B[LS]
+    B[LS] = (o, h, min(l, o - 0.9), c)
+    le, lsl = c, B[LS][2]
+    ltp = le + 2 * (le - lsl)
+    LX = next(i for i in range(LS + 1, n) if B[i][1] >= ltp)
+    assert LX < SS, "long ma dojść do TP przed sygnałem sprzedaży"
+    o, h, l, c = B[SS]
+    B[SS] = (o, max(h, o + 0.5), l, c)
+    se, ssl = c, B[SS][1]
+    stp = se - 2 * (ssl - se)
+    SX = next(i for i in range(SS + 1, n) if B[i][2] <= stp)
+    B[SX] = (B[SX][0], B[SX][1], stp - 0.4, min(B[SX][3], stp + 0.2))
+    n = SX + 1
+    # na planszy nie może być innych sygnałów niż te dwa
+    assert [i for i in range(1, n) if (r[i] > 20 >= r[i - 1]) or (r[i] < 80 <= r[i - 1])] == [LS, SS]
+    lo, hi = ylim_of(B, n, extra=(ltp, stp), pad=0.1)
     sub = (-5, 110)
 
-    def rpanel(s, upto, hl=False):
+    def rpanel(s, upto, sig=()):
         for lv, col in ((80, RED), (20, GREEN)):
             s.level(lv, -0.8, n - 0.5, col, None, ls=(0, (4, 4)), lw=1.6, ax=s.sx)
             s.sx.text(n + 0.3, lv, str(lv), color=col, fontsize=16, fontweight="bold", va="center")
+        s.sx.add_patch(Rectangle((-0.8, sub[0]), n + 0.3, 20 - sub[0], facecolor=GREEN, alpha=0.08, lw=0, zorder=1))
+        s.sx.add_patch(Rectangle((-0.8, 80), n + 0.3, sub[1] - 80, facecolor=RED, alpha=0.08, lw=0, zorder=1))
         s.line(r, upto, BLUE, lw=2.8, ax=s.sx)
-        if hl:
-            s.sx.plot([SIG], [r[SIG]], "o", ms=12, color=GREEN, mec=FG, mew=2, zorder=8)
+        for i, col in sig:
+            s.sx.plot([i], [r[i]], "o", ms=12, color=col, mec=FG, mew=2, zorder=8)
 
     fig = figure()
-    s = Seg(fig, 0, "1. RSI 6 SPADA POD 20", "Krótki RSI (6) szybko wchodzi\nw strefę wyprzedania", n, (lo, hi), sub, "RSI 6")
-    s.candles(B, SIG)
-    rpanel(s, SIG)
-    s.sx.add_patch(Rectangle((-0.8, sub[0]), n + 0.3, 20 - sub[0], facecolor=GREEN, alpha=0.08, lw=0, zorder=1))
-
-    s = Seg(fig, 1, "2. POWRÓT NAD 20 = LONG", "RSI 6 przecina 20 w górę.\nShort: RSI 6 przecina 80 w dół.", n, (lo, hi), sub, "RSI 6")
-    s.candles(B, SIG + 1, {SIG: GREEN})
-    rpanel(s, SIG + 1, True)
-    s.entry(SIG, entry, GREEN, "long")
-
-    s = Seg(fig, 2, "3. SL NA LOW ŚWIECY, TP 2:1", "Przeciwny sygnał odwraca pozycję,\nsygnał w tę samą stronę przestawia SL i TP.",
+    s = Seg(fig, 0, "1. POWRÓT SPOD 20 = KUPNO", "RSI 6 spada pod 20 i wraca nad 20.\nKupujemy na zamknięciu tej świecy.",
             n, (lo, hi), sub, "RSI 6")
-    s.candles(B, n, {SIG: GREEN})
-    s.ax.add_patch(Rectangle((SIG + 0.5, sl), EXIT - SIG, entry - sl, facecolor=RED, alpha=0.14, lw=0, zorder=1))
-    s.ax.add_patch(Rectangle((SIG + 0.5, entry), EXIT - SIG, tp - entry, facecolor=GREEN, alpha=0.14, lw=0, zorder=1))
-    s.level(tp, SIG - 0.5, EXIT + 0.5, GREEN, "TP 2:1", ls="-")
-    s.level(entry, SIG + 0.5, EXIT + 0.5, FG, "wejście", ls=(0, (2, 3)), lw=2)
-    s.level(sl, SIG - 0.5, EXIT + 0.5, RED, "SL", ls="-")
-    s.ax.plot([SIG + 0.5], [entry], "o", ms=13, color=GREEN, mec=FG, mew=2, zorder=8)
-    rpanel(s, n, True)
-    s.note("1% kapitału ryzyka do SL", y=lo)
+    s.candles(B, LS + 1, {LS: GREEN})
+    rpanel(s, LS + 1, [(LS, GREEN)])
+    s.entry(LS, le, GREEN, "kupno")
+
+    s = Seg(fig, 1, "2. POWRÓT ZNAD 80 = SPRZEDAŻ", "RSI 6 rośnie nad 80 i wraca pod 80.\nSprzedajemy na zamknięciu tej świecy.",
+            n, (lo, hi), sub, "RSI 6")
+    s.candles(B, SS + 1, {LS: GREEN, SS: RED})
+    rpanel(s, SS + 1, [(LS, GREEN), (SS, RED)])
+    s.entry(SS, se, RED, "sprzedaż")
+
+    s = Seg(fig, 2, "3. SL ZA ŚWIECĄ, TP DWA RAZY DALEJ", "SL pod świecą sygnałową (przy sprzedaży nad nią).\nTake profit dwa razy dalej niż SL.",
+            n, (lo, hi), sub, "RSI 6")
+    s.candles(B, n, {LS: GREEN, SS: RED})
+    for e, sl, tp, a, b in ((le, lsl, ltp, LS, LX), (se, ssl, stp, SS, SX)):
+        up = tp > e
+        s.ax.add_patch(Rectangle((a + 0.5, min(e, sl)), b - a, abs(e - sl), facecolor=RED, alpha=0.16, lw=0, zorder=1))
+        s.ax.add_patch(Rectangle((a + 0.5, min(e, tp)), b - a, abs(tp - e), facecolor=GREEN, alpha=0.16, lw=0, zorder=1))
+        s.level(tp, a - 0.5, b + 0.5, GREEN, "TP", ls="-", above=up)
+        s.level(sl, a - 0.5, b + 0.5, RED, "SL", ls="-")
+        s.level(e, a + 0.5, b + 0.5, FG, None, ls=(0, (2, 3)), lw=2)
+        s.ax.plot([a + 0.5], [e], "o", ms=13, color=GREEN if up else RED, mec=FG, mew=2, zorder=8)
+    # „kupno”/„sprzedaż” z kroków 1–2 wypadłyby na strefach SL/TP; w animacji krok 3 chowa je i rysuje tutaj
+    s.tag(LS, lsl, "kupno", GREEN, below=True, size=17)
+    s.tag(SS, ssl, "sprzedaż", RED, below=False, size=17)
+    rpanel(s, n, [(LS, GREEN), (SS, RED)])
+    s.note("1% kapitału ryzyka do SL", y=hi - 2 * s.dy)   # lewy górny róg: na dole jest „kupno”
     save(fig, "06_rsi6_80_20")
 
 

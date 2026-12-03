@@ -1400,31 +1400,39 @@ def a_jeden_dzien(D):
         sc.tekst(0.5, y + 0.12, tyt, 28, ha="left")
         sc.tekst(0.5, y - 0.38, opis, 18, GREY, "Inter", ha="left")
     kol = []
+    o1, o3 = Y1 - 0.25, Y3 - 0.35       # wykresy: każda świeca otwiera się na zamknięciu poprzedniej
     for k, (zm, (g, d), rz) in enumerate(zip(zmiany, knoty, rzuty)):
         x = 4.9 + 2.0 * k
-        c1 = Y1 + zm * S
-        s1 = Swieca(ax, x, Y1, max(Y1, c1) + g * S, min(Y1, c1) - d * S, c1)
+        c1 = o1 + zm * S
+        s1 = Swieca(ax, x, o1, max(o1, c1) + g * S, min(o1, c1) - d * S, c1)
         t1 = sc.tekst(x, 7.75, f"{znak(zm)}%", 22, GREEN if zm > 0 else RED, "Inter", "semibold", alpha=0)
         kier = 1 if rz == "O" else -1
         zm3 = abs(zm) * kier
         odwr = (zm > 0) != (kier > 0)
         g3, d3 = (d, g) if odwr else (g, d)
-        c3 = Y3 + zm3 * S
-        s3 = Swieca(ax, x, Y3, max(Y3, c3) + g3 * S, min(Y3, c3) - d3 * S, c3)
+        c3 = o3 + zm3 * S
+        s3 = Swieca(ax, x, o3, max(o3, c3) + g3 * S, min(o3, c3) - d3 * S, c3)
         t3 = sc.tekst(x, 0.95, f"{znak(zm3)}%", 22, GREEN if zm3 > 0 else RED, "Inter", "semibold", alpha=0)
         m = Moneta(ax, x, YM, 0.42, rz)
-        kol.append((s1, t1, m, s3, t3))
+        # cienka linia od zamknięcia do otwarcia następnej świecy, żeby było widać ciągłość wykresu
+        p1, = ax.plot([x, x + 2.0], [c1, c1], color=DIM, lw=1.5, ls=(0, (3, 3)), zorder=1, alpha=0)
+        p3, = ax.plot([x, x + 2.0], [c3, c3], color=DIM, lw=1.5, ls=(0, (3, 3)), zorder=1, alpha=0)
+        kol.append((s1, t1, m, s3, t3, p1, p3, k < len(zmiany) - 1))
+        o1, o3 = c1, c3
     sc.tekst(W / 2, 0.3, "ilustracja: wielkość ruchu i knoty zostają z prawdziwego dnia, kierunek wybiera moneta",
              18, GREY, "Inter")
 
     def update(t):
-        for k, (s1, t1, m, s3, t3) in enumerate(kol):
-            s1.update(gladko(t, 0.5 + 0.12 * k, 0.8 + 0.12 * k))
-            t1.set_alpha(gladko(t, 0.6 + 0.12 * k, 0.9 + 0.12 * k))
+        for k, (s1, t1, m, s3, t3, p1, p3, dalej) in enumerate(kol):
             tf = 1.9 + 1.2 * k
+            s1.update(gladko(t, tf - 0.55, tf - 0.25))
+            t1.set_alpha(gladko(t, tf - 0.45, tf - 0.15))
             m.update(t, tf, 0.55, 0.45)
             s3.update(gladko(t, tf + 0.6, tf + 0.95))
             t3.set_alpha(gladko(t, tf + 0.8, tf + 1.1))
+            if dalej:
+                p1.set_alpha(0.9 * gladko(t, tf - 0.25, tf + 0.1))
+                p3.set_alpha(0.9 * gladko(t, tf + 0.95, tf + 1.25))
 
     return sc, update, 11.0
 

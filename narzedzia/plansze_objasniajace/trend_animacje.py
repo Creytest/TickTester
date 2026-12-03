@@ -567,6 +567,22 @@ class Dane:
             return okres, bars.iloc[i:i + mw.N_DNI + 1]
         return self._raz("okres", sztuczne if self.sztuczne else wczytaj)
 
+    def spx(self) -> pd.Series:
+        """Zamknięcia dzienne S&P 500 (^GSPC) za okres badania (2003–2025)."""
+        def wczytaj():
+            if self.sztuczne:
+                rng = np.random.default_rng(500)
+                idx = pd.bdate_range(ets.START, ets.END)
+                r = rng.normal(0, 0.012, len(idx)) * np.repeat(rng.uniform(0.6, 1.8, len(idx) // 60 + 1), 60)[:len(idx)]
+                r += (np.log(7.0) - r.sum()) / len(idx)
+                return pd.Series(1000 * np.exp(np.cumsum(r)), index=idx)
+            from narzedzia.swiece_dzienne import wczytaj as swiece
+            try:
+                return swiece("yahoo:^GSPC", od=ets.START, do=ets.END)["close"]
+            except Exception as error:
+                raise Brak(f"brak świec S&P 500 (yahoo:^GSPC): {type(error).__name__}: {error}")
+        return self._raz("spx", wczytaj)
+
     def zamkniecia(self, rynek_5: str, od, do) -> pd.Series | None:
         """Zamknięcia dzienne rynku z rundy 1 (do mini wykresu). None, gdy nie da się wczytać."""
         def wczytaj():
@@ -1135,6 +1151,238 @@ def a_moneta_kontra_abc(D):
     return sc, update, T_KON + 2.0
 
 
+# ---------- ruchome schody z dolarami ----------
+
+def a_schody_dolary(D):
+    """Wykres jak schody ruchome: w dołkach dolary, schody jadą w górę, na górze dolar
+    zamienia się w banknot i wpada do worka, który rośnie (ilustracja)."""
+    sc = Scena()
+    ax = sc.ax
+    X0, X1, Y0, Y1 = 0.8, 11.0, 1.35, 7.25
+    nach = (Y1 - Y0) / (X1 - X0)
+    P, A = 2.0, 0.9
+    xs = np.linspace(X0, X1, 500)
+
+    def profil(u):
+        f = np.mod(u, P) / P
+        sk = np.where(f < 0.35, A * np.sin(np.pi / 2 * f / 0.35), A * (1 - (f - 0.35) / 0.65))
+        return sk + 0.05 * np.sin(2 * np.pi * u * 1.7) + 0.035 * np.sin(2 * np.pi * u * 3.3 + 1.0)
+
+    def cena(x, przes):
+        return Y0 + nach * (np.asarray(x) - X0) + profil(np.asarray(x) - X0 - 0.9 - przes)
+
+    # konstrukcja schodów: poręcz i podstawa (stoją, jedzie tylko wykres)
+    gx = np.array([X0, X1])
+    ax.plot(gx, Y0 + nach * (gx - X0) + A + 0.75, color=GREY, lw=4, solid_capstyle="round", zorder=1)
+    for xp in np.linspace(X0 + 0.4, X1 - 0.4, 6):
+        yp = Y0 + nach * (xp - X0)
+        ax.plot([xp, xp], [yp + A + 0.3, yp + A + 0.75], color=DIM, lw=2.5, zorder=1)
+    pod = Polygon([(X0, Y0 - 0.25), (X1, Y1 - 0.25), (X1, Y1 - 1.0), (X0, Y0 - 1.0)], closed=True,
+                  fc=PANEL, ec=DIM, lw=2, zorder=0)
+    ax.add_patch(pod)
+    ln, = ax.plot([], [], color=FG, lw=3.5, solid_capstyle="round", solid_joinstyle="round", zorder=4)
+
+    V, T_RUCH, ROZB = 0.9, 1.9, 0.8
+
+    def przes(t):
+        if t < T_RUCH:
+            return 0.0
+        if t < T_RUCH + ROZB:
+            return V * (t - T_RUCH) ** 2 / (2 * ROZB)
+        return V * (ROZB / 2 + t - T_RUCH - ROZB)
+
+    KONIEC = 14.5
+    tt = np.linspace(0, KONIEC, 3000)
+    pp = np.array([przes(t) for t in tt])
+    # dołek k jest w x = X0 + 0.9 + k·P + przesunięcie
+    dolki = []
+    for k in range(-8, 5):
+        x_start = X0 + 0.9 + k * P
+        x_wej = X0 + 0.25
+        t_wej = 1.0 + 0.12 * k if x_start >= x_wej else float(np.interp(x_wej - x_start, pp, tt))
+        t_gora = float(np.interp(X1 - x_start, pp, tt)) if X1 - x_start <= pp[-1] else INF
+        kolo = Ellipse((0, 0), 0.62, 0.62, fc=GREEN, ec=BG, lw=2.5, zorder=6, visible=False)
+        ax.add_patch(kolo)
+        txt = sc.tekst(0, 0, "$", 30, BG, zorder=7, alpha=0)
+        bank = FancyBboxPatch((0, 0), 0.95, 0.5, boxstyle="round,pad=0,rounding_size=0.06", fc=GREEN, ec=BG,
+                              lw=2, zorder=8, visible=False)
+        ax.add_patch(bank)
+        btxt = sc.tekst(0, 0, "$", 26, BG, zorder=9, alpha=0)
+        dolki.append(dict(x0=x_start, t_wej=t_wej, t_gora=t_gora, kolo=kolo, txt=txt, bank=bank, btxt=btxt))
+    przyloty = sorted(d["t_gora"] + 0.85 for d in dolki if d["t_gora"] < KONIEC)
+
+    # worek
+    BX, GRUNT = 13.75, 0.9
+    worek = Ellipse((BX, 0), 1.0, 1.0, fc=YELLOW, ec=BG, lw=3, zorder=5)
+    szyja = Polygon([(0, 0)] * 4, closed=True, fc=YELLOW, ec=BG, lw=3, zorder=4)
+    wiazanie, = ax.plot([], [], color=BG, lw=5, solid_capstyle="round", zorder=6)
+    ax.add_patch(worek)
+    ax.add_patch(szyja)
+    wtxt = sc.tekst(BX, 0, "$", 50, BG, zorder=7)
+
+    def skala(t):
+        s = 1.0
+        for tp in przyloty:
+            u = lin(t, tp, tp + 0.45)
+            if u > 0:
+                s += 0.2 * (u + 0.35 * np.sin(np.pi * u))
+        return s
+
+    def ustaw_worek(t):
+        s = skala(t)
+        a = gladko(t, 0.6, 1.2)
+        h = 1.35 * s
+        worek.set_center((BX, GRUNT + h / 2))
+        worek.width, worek.height = 1.5 * s, h
+        top = GRUNT + h * 0.96
+        szyja.set_xy([(BX - 0.2 * s, top - 0.25 * s), (BX + 0.2 * s, top - 0.25 * s), (BX + 0.42 * s, top + 0.48 * s),
+                      (BX - 0.42 * s, top + 0.48 * s)])
+        wiazanie.set_data([BX - 0.24 * s, BX + 0.24 * s], [top + 0.06 * s] * 2)
+        wtxt.set_position((BX, GRUNT + h * 0.46))
+        wtxt.set_fontsize(50 * s)
+        for e in (worek, szyja):
+            e.set_alpha(a)
+        wiazanie.set_alpha(a)
+        wtxt.set_alpha(a)
+        return BX, top + 0.45 * s
+
+    def update(t):
+        p = przes(t)
+        u = lin(t, 0.2, 1.0)
+        n = max(2, int(len(xs) * u))
+        ln.set_data(xs[:n], cena(xs[:n], p)) if u > 0 else ln.set_data([], [])
+        wx, wy = ustaw_worek(t)
+        for d in dolki:
+            x = d["x0"] + p
+            pokaz = t >= d["t_wej"] and t < d["t_gora"] + 0.2 and X0 + 0.1 <= x <= X1 + 0.05
+            a = gladko(t, d["t_wej"], d["t_wej"] + 0.3) * (1 - lin(t, d["t_gora"], d["t_gora"] + 0.2))
+            xk = min(x, X1)
+            yk = float(cena(xk, p)) + 0.36
+            d["kolo"].set_visible(pokaz and a > 0)
+            d["kolo"].set_center((xk, yk))
+            d["kolo"].set_alpha(a)
+            d["txt"].set_position((xk, yk - 0.02))
+            d["txt"].set_alpha(a if pokaz else 0)
+            # banknot: z góry schodów po łuku do worka
+            v = lin(t, d["t_gora"], d["t_gora"] + 0.85)
+            if 0 < v < 1:
+                sx, sy = X1, Y1 + 0.3
+                bx = sx + (wx - sx) * v
+                by = sy + (wy - sy) * v + 1.4 * 4 * v * (1 - v)
+                sk = 1 - 0.45 * v ** 2
+                w, h = 0.95 * sk, 0.5 * sk
+                d["bank"].set_visible(True)
+                d["bank"].set_bounds(bx - w / 2, by - h / 2, w, h)
+                d["btxt"].set_position((bx, by - 0.02))
+                d["btxt"].set_fontsize(26 * sk)
+                d["btxt"].set_alpha(1)
+            else:
+                d["bank"].set_visible(False)
+                d["btxt"].set_alpha(0)
+
+    return sc, update, KONIEC
+
+
+# ---------- shorty jadą pod prąd ----------
+
+def _wyscigi(mu, sig, a, n_dni, ile, gora, seed0=0):
+    """Ścieżki od wejścia do pierwszego dotknięcia ±a (log), wszystkie rozstrzygnięte w n_dni.
+    Szuka ziarna, przy którym dokładnie `gora` z `ile` ścieżek dochodzi najpierw do +a."""
+    for seed in range(seed0, seed0 + 5000):
+        rng = np.random.default_rng(seed)
+        out = []
+        while len(out) < ile:
+            x = np.r_[0, np.cumsum(rng.normal(mu, sig, n_dni))]
+            hit = np.flatnonzero(np.abs(x) >= a)
+            if hit.size and hit[0] <= n_dni:
+                h = hit[0]
+                x = x[:h + 1].copy()
+                x[-1] = a if x[-1] > 0 else -a
+                out.append(x)
+        if sum(p[-1] > 0 for p in out) == gora:
+            return out
+    raise ValueError("nie znaleziono ziarna")
+
+
+def a_shorty_pod_prad(D):
+    """Ten sam wyścig do ±3,4% oglądany przez longa i shorta. Schody (średni wzrost złota)
+    przechylają wyścig w górę: long częściej trafia TP, short częściej SL (symulacja)."""
+    a_pct = _prog_zlota(D)
+    a = a_pct / 100
+    MU, SIG, NDNI, ILE = 0.00044, 0.011, 90, 40
+    sciezki = _wyscigi(MU, SIG, a, NDNI, ILE, gora=22)
+    sc = Scena()
+    ax = sc.ax
+    X0, X1, YM = 2.2, 11.0, 4.45
+    SY = 1.95 / a
+    fx = lambda d: X0 + (X1 - X0) * np.asarray(d) / NDNI  # noqa: E731
+    fy = lambda v: YM + SY * np.asarray(v)  # noqa: E731
+    elem_poz = []
+    for v, kol_l, kol_s, t_l, t_s in [(a, GREEN, RED, "LONG: TAKE PROFIT", "SHORT: STOP LOSS"),
+                                      (-a, RED, GREEN, "LONG: STOP LOSS", "SHORT: TAKE PROFIT")]:
+        l, = ax.plot([X0, X1], [fy(v)] * 2, color=GREY, lw=2.5, alpha=0, zorder=2)
+        s = 1 if v > 0 else -1
+        e1 = sc.tekst(X0 + 0.1, fy(v) + s * 0.32, t_l, 22, kol_l, "Inter", "semibold", ha="left", alpha=0)
+        e2 = sc.tekst(X0 + 0.1, fy(v) + s * 0.72, t_s, 22, kol_s, "Inter", "semibold", ha="left", alpha=0)
+        e3 = sc.tekst(X1 + 0.1, fy(v), f"{'+' if v > 0 else '−'}{pl(a_pct)}%", 22, GREY, "Inter", ha="left",
+                      alpha=0)
+        elem_poz += [l, e1, e2, e3]
+    wej, = ax.plot([X0], [YM], "o", ms=16, color=FG, mec=BG, mew=2.5, zorder=8, alpha=0)
+    twej = sc.tekst(X0 - 0.15, YM, "WEJŚCIE", 20, FG, "Inter", "semibold", ha="right", alpha=0)
+    # schody: średni wzrost złota od wejścia
+    dni = np.arange(NDNI + 1)
+    sch = Linia(ax, fx(dni), fy(MU * dni), color=YELLOW, lw=3, ls=(0, (6, 4)), zorder=3)
+    stxt = sc.tekst(fx(NDNI) - 0.1, fy(MU * NDNI) - 0.35, "schody", 24, YELLOW, ha="right", alpha=0)
+    linie = []
+    T0, ODST, TEMPO = 3.4, 0.19, 75.0
+    for i, p in enumerate(sciezki):
+        kol = GREEN if p[-1] > 0 else RED
+        lnk = Linia(ax, fx(np.arange(len(p))), fy(p), color=kol, lw=2.2, zorder=4)
+        kr, = ax.plot([fx(len(p) - 1)], [fy(p[-1])], "o", ms=9, color=kol, mec=BG, mew=1.5, zorder=5, alpha=0)
+        ts = T0 + ODST * i
+        linie.append((lnk, kr, ts, ts + (len(p) - 1) / TEMPO, p[-1] > 0))
+    T_KON = max(l[3] for l in linie)
+    # liczniki
+    PX0 = 12.3
+    sc.tekst(PX0, 6.35, "LONG", 40, GREEN, ha="left")
+    sc.tekst(PX0, 3.75, "SHORT", 40, RED, ha="left")
+    lt = sc.tekst(PX0, 5.65, "", 24, GREY, "Inter", ha="left")
+    st = sc.tekst(PX0, 3.05, "", 24, GREY, "Inter", ha="left")
+    lp = sc.tekst(PX0, 4.85, "", 54, GREEN, ha="left", alpha=0)
+    sp = sc.tekst(PX0, 2.25, "", 54, RED, ha="left", alpha=0)
+    sc.tekst(W / 2, 0.3, f"symulacja: dzienne wahania i średni wzrost jak złoto · TP i SL po {pl(a_pct)}% · "
+             f"{ILE} losowych wejść", 16, GREY, "Inter")
+
+    def update(t):
+        a1 = gladko(t, 0.3, 0.8)
+        for e in elem_poz:
+            e.set_alpha(a1 * (0.9 if hasattr(e, "get_xydata") else 1))
+        wej.set_alpha(a1)
+        twej.set_alpha(a1)
+        sch.do(lin(t, 1.6, 2.8))
+        stxt.set_alpha(gladko(t, 2.6, 3.0))
+        n = g = 0
+        for lnk, kr, ts, te, up in linie:
+            lnk.do(lin(t, ts, te))
+            if t >= te:
+                n += 1
+                g += up
+                lnk.ln.set_alpha(1 - 0.72 * lin(t, te, te + 0.6))
+                kr.set_alpha(1 - 0.6 * lin(t, te, te + 0.6))
+            else:
+                lnk.ln.set_alpha(1)
+                kr.set_alpha(0)
+        lt.set_text(f"trafia: {g} z {n}" if n else "")
+        st.set_text(f"trafia: {n - g} z {n}" if n else "")
+        b = gladko(t, T_KON + 0.3, T_KON + 0.7)
+        lp.set_text(proc0(100 * g / max(n, 1)))
+        sp.set_text(proc0(100 * (n - g) / max(n, 1)))
+        lp.set_alpha(b)
+        sp.set_alpha(b)
+
+    return sc, update, T_KON + 2.5
+
+
 # ============================================================
 # 3. PIĘĆDZIESIĄT MONET
 # ============================================================
@@ -1320,6 +1568,175 @@ def a_pas(D):
         stamp.pokaz(t, 8.8)
 
     return sc, update, 11.5
+
+
+# ---------- orzeł zostawia świecę, reszka ją odwraca ----------
+
+class SwiecaOdwr:
+    """Świeca liczona od otwarcia: rośnie (g 0→1) i może się odbić lustrzanie wokół otwarcia (m 1→−1)."""
+
+    def __init__(self, ax, x, o, h, lo, c, w=0.55, lw=3.0):
+        self.x, self.o, self.h, self.lo, self.c, self.w = x, o, h, lo, c, w
+        self.wick, = ax.plot([], [], lw=lw, solid_capstyle="round", zorder=3)
+        self.body = Rectangle((x - w / 2, o), w, 0, lw=0, zorder=4)
+        ax.add_patch(self.body)
+
+    def update(self, g: float, m: float = 1.0, min_h=0.03) -> None:
+        if g <= 0:
+            self.wick.set_data([], [])
+            self.body.set_visible(False)
+            return
+        f = lambda v: self.o + (v - self.o) * g * m  # noqa: E731
+        c = f(self.c)
+        col = GREEN if (self.c - self.o) * m >= 0 else RED
+        self.wick.set_color(col)
+        self.body.set_color(col)
+        self.body.set_visible(True)
+        self.body.set_y(min(self.o, c))
+        self.body.set_height(max(abs(c - self.o), min_h))
+        self.wick.set_data([self.x, self.x], [f(self.lo), f(self.h)])
+
+
+def a_orzel_reszka(D):
+    """Wykres z monety budowany dzień po dniu: prawdziwa świeca złota schodzi na dół,
+    orzeł ją zostawia, reszka odwraca (ta sama wielkość ruchu). Ilustracja."""
+    zmiany = [0.8, -1.3, 0.5, 1.6, -0.6, -1.1, 0.9, 0.6]      # %, prawdziwe dni (ilustracja)
+    knoty = [(0.3, 0.25), (0.2, 0.45), (0.35, 0.2), (0.25, 0.3), (0.4, 0.3), (0.3, 0.35), (0.25, 0.3), (0.3, 0.2)]
+    rzuty = "ORORRORO"
+    S = 0.42                                                    # jednostek sceny na 1%
+    sc = Scena()
+    ax = sc.ax
+    YG, YM, YD = 6.55, 4.45, 1.65
+    for y, tyt, opis in [(YG + 0.55, "PRAWDZIWE ZŁOTO", "dzień po dniu"),
+                         (YM + 0.12, "RZUT MONETĄ", "orzeł zostaje, reszka odwraca"),
+                         (YD + 0.55, "WYKRES Z MONETY", "ta sama wielkość ruchu")]:
+        sc.tekst(0.5, y + 0.12, tyt, 28, ha="left")
+        sc.tekst(0.5, y - 0.38, opis, 18, GREY, "Inter", ha="left")
+    xs = [5.0 + 1.3 * k for k in range(len(zmiany))]
+    gora, dol, monety, podpisy = [], [], [], []
+    og, od = YG, YD
+    for x, zm, (g, d), rz in zip(xs, zmiany, knoty, rzuty):
+        cg = og + zm * S
+        gora.append(SwiecaOdwr(ax, x, og, max(og, cg) + g * S, min(og, cg) - d * S, cg))
+        cd = od + zm * S
+        dol.append(SwiecaOdwr(ax, x, od, max(od, cd) + g * S, min(od, cd) - d * S, cd))
+        monety.append(Moneta(ax, x, YM, 0.38, rz, size=26))
+        podpisy.append(sc.tekst(x, YM - 0.62, "zostaje" if rz == "O" else "odwraca", 18,
+                                GREY if rz == "O" else FG, "Inter", "semibold", alpha=0))
+        og = cg
+        od = od - zm * S if rz == "R" else cd   # następna świeca otwiera się na zamknięciu PO rzucie
+    sc.tekst(W / 2, 0.3, "ilustracja: wielkość ruchu i knoty z prawdziwego dnia, kierunek wybiera moneta",
+             18, GREY, "Inter")
+    T0, KROK = 0.7, 1.55
+
+    def update(t):
+        for k, (sg, sd, m, p, rz) in enumerate(zip(gora, dol, monety, podpisy, rzuty)):
+            tk = T0 + KROK * k
+            sg.update(gladko(t, tk, tk + 0.3))
+            m.update(t, tk + 0.35, 0.5, 0.35)
+            sd.update(gladko(t, tk + 0.35, tk + 0.65),
+                      1.0 if rz == "O" else 1 - 2 * gladko(t, tk + 0.95, tk + 1.3))
+            p.set_alpha(gladko(t, tk + 0.9, tk + 1.1))
+
+    return sc, update, T0 + KROK * len(zmiany) + 1.5
+
+
+# ---------- S&P 500 na schodach, potem wykresy z monety ----------
+
+def _monety_z(r: np.ndarray, seed: int) -> np.ndarray:
+    """Wykres z monety jak w badaniu: r* = μ + ε·(r − μ), ε = ±1 z rzutu. Zwraca log-ceny od 0."""
+    mu = r.mean()
+    eps = np.random.default_rng(seed).choice([-1.0, 1.0], len(r))
+    return np.r_[0, np.cumsum(mu + eps * (r - mu))]
+
+
+def a_us500_monety(D):
+    """S&P 500 z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
+    inne dzień po dniu, ale na tych samych schodach. Na koniec 60 monet i ich średnia."""
+    cl = D.spx()
+    lg = np.log(cl.to_numpy())
+    r = np.diff(lg)
+    prawdziwy = lg - lg[0]
+    N = len(prawdziwy)
+    dryf = r.mean() * np.arange(N)
+    # do pokazania trzy losowania, które najbliżej trzymają się schodów (z 2000), na tło 60 zwykłych
+    odch = sorted((np.abs(_monety_z(r, s) - dryf).max(), s) for s in range(1, 2001))
+    pokazowe = [_monety_z(r, s) for _, s in odch[:3]]
+    tlo = [_monety_z(r, 10000 + s) for s in range(60)]
+    srednia = np.mean(tlo, axis=0)
+    krok = max(1, N // 1200)
+    idx = np.r_[np.arange(0, N, krok), N - 1]
+    sc = Scena(dane=True)
+    ax = sc.ax
+    X0, X1, YB, YT = 1.0, 14.6, 1.25, 7.3
+    wszystkie = [prawdziwy, dryf] + pokazowe
+    lo = min(s.min() for s in wszystkie) - 0.1
+    hi = max(s.max() for s in wszystkie) + 0.1
+    fx = lambda i: X0 + (X1 - X0) * np.asarray(i) / (N - 1)  # noqa: E731
+    fy = lambda v: YB + (YT - YB) * (np.asarray(v) - lo) / (hi - lo)  # noqa: E731
+    okno = Rectangle((X0 - 0.05, YB - 0.05), X1 - X0 + 0.1, YT - YB + 0.1, transform=ax.transData, fc="none",
+                     ec="none")
+    ax.add_patch(okno)
+    # lata
+    daty = cl.index
+    for rok in range(daty[0].year + (5 - daty[0].year % 5) % 5, daty[-1].year + 1, 5):
+        i = int(np.searchsorted(daty, pd.Timestamp(f"{rok}-01-01")))
+        if 0 < i < N:
+            sc.tekst(fx(i), YB - 0.4, str(rok), 18, GREY, "Inter")
+    # schody: stopnie wokół linii średniego wzrostu
+    n_st = 11
+    gr = np.linspace(0, N - 1, n_st + 1)
+    sx, sy = [], []
+    for k in range(n_st):
+        yk = dryf[int((gr[k] + gr[k + 1]) / 2)]
+        sx += [fx(gr[k]), fx(gr[k + 1])]
+        sy += [fy(yk), fy(yk)]
+    stopnie, = ax.plot(sx, sy, color=YELLOW, lw=4, alpha=0, zorder=2, solid_joinstyle="miter")
+    stxt = sc.tekst(fx(N - 1), fy(dryf[-1]) - 0.45, "schody", 24, YELLOW, ha="right", alpha=0)
+    fan = []
+    for m in tlo:
+        l, = ax.plot(fx(idx), fy(m[idx]), color=GREY, lw=1, alpha=0, zorder=1)
+        l.set_clip_path(okno)
+        fan.append(l)
+    sr = Linia(ax, fx(idx), fy(srednia[idx]), color=GREEN, lw=3.5, zorder=5)
+    srtxt = sc.tekst(X0 + 0.1, YT - 0.1, "średnia z 60 wykresów z monety", 22, GREEN, "Inter", "semibold",
+                     ha="left", alpha=0)
+    glowna = Linia(ax, fx(idx), fy(prawdziwy[idx]), color=FG, lw=2.6, zorder=4)
+    serie = [prawdziwy] + pokazowe
+    nazwy = ["S&P 500", "MONETA 1", "MONETA 2", "MONETA 3"]
+    etyk = [sc.tekst(X0, 8.25, nz, 56, ha="left", alpha=0) for nz in nazwy]
+    sc.tekst(0.6, 0.3, f"{daty[0].year}–{daty[-1].year}, skala log. · wykres z monety: te same dzienne ruchy, "
+             "kierunek z rzutu, średni wzrost zostaje", 16, GREY, "Inter", ha="left")
+    T_RYS, T_SCH, T_M, ODST, T_FAN = (0.3, 2.8), (3.0, 3.8), 4.8, 2.0, 11.2
+
+    def update(t):
+        glowna.do(lin(t, *T_RYS))
+        if t >= T_RYS[1]:
+            y = serie[0]
+            for k in range(1, len(serie)):
+                u = gladko(t, T_M + ODST * (k - 1), T_M + ODST * (k - 1) + 0.8)
+                if u > 0:
+                    y = y + (serie[k] - y) * u
+            glowna.ln.set_data(fx(idx), fy(y[idx]))
+        a = gladko(t, *T_SCH)
+        stopnie.set_alpha(0.9 * a)
+        stxt.set_alpha(a)
+        aktywna = 0
+        for k in range(1, len(serie)):
+            if t >= T_M + ODST * (k - 1) + 0.4:
+                aktywna = k
+        for k, e in enumerate(etyk):
+            e.set_alpha(gladko(t, 0.0, 0.4) if k == aktywna else 0.0)
+        f = gladko(t, T_FAN, T_FAN + 0.8)
+        for l in fan:
+            l.set_alpha(0.28 * f)
+        glowna.ln.set_alpha(1 - 0.7 * f)
+        sr.do(lin(t, T_FAN + 0.6, T_FAN + 1.8))
+        srtxt.set_alpha(gladko(t, T_FAN + 1.6, T_FAN + 2.0))
+        for e in etyk:
+            e.set_alpha(e.get_alpha() * (1 - f))
+
+    return sc, update, T_FAN + 4.0
 
 
 # ============================================================
@@ -1987,6 +2404,10 @@ SCENY = [
          True),
     Anim("2_04_moneta_kontra_abc", a_moneta_kontra_abc, "2. Po losowych wejściach: po lewej 3 rzuty monetą i long, "
          "po prawej 3 trendy A-B-C i long, obie strony 2 z 3 (ilustracja)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("2_05_schody_dolary", a_schody_dolary, "2. „Nazywamy to efektem ruchomych schodów”: dolary w dołkach jadą "
+         "w górę i wpadają do worka (ilustracja)"),
+    Anim("2_06_shorty_pod_prad", a_shorty_pod_prad, "2. „Widać to też w drugą stronę…”: ten sam wyścig dla longa i "
+         "shorta, schody przechylają go w górę (symulacja)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("3_01_jeden_dzien", a_jeden_dzien, "3. „Każda moneta to jeden prawdziwy dzień złota…”: jak powstaje dzień "
          "z monety (ilustracja)"),
     Anim("3_02_rzuty", a_rzuty, "3. Obok nagrania rzutów: 50 monet w kolejności rzutów, bez wykresu (nie zdradza "
@@ -1995,6 +2416,10 @@ SCENY = [
          "świecy", "rzuty.txt, okres.json, świece złota"),
     Anim("3_04_pas", a_pas, "3. „Szary pas to wyniki 95 ze 100 wykresów z monety…”: 1000 kropek i wynik złota",
          "summary.csv (5 rynków)"),
+    Anim("3_05_orzel_reszka", a_orzel_reszka, "3. „Każdy rzut to jeden prawdziwy dzień złota…”: orzeł zostawia "
+         "świecę, reszka ją odwraca (ilustracja)"),
+    Anim("3_06_us500_monety", a_us500_monety, "3. „Zostają schody, znika tylko pamięć…”: S&P 500 na schodach, potem "
+         "moneta 1, 2, 3 i średnia z 60 monet", "świece S&P 500 (yahoo:^GSPC, jak w badaniu --szeroki)"),
     Anim("4_01_tablica_start", _tablica(0), "4. „Cztery rundy…”: pusta tablica TREND 0 : 0 MONETA"),
     Anim("4_02_runda1_rynki", a_runda1_rynki, "4. Runda 1: złoto, Bitcoin, EUR/USD na tle pasa monety",
          "summary.csv (5 rynków), świece dzienne"),

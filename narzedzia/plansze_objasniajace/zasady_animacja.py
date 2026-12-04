@@ -48,6 +48,7 @@ YUV_BT709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-pix_fmt", "yu
 NA_SWIECE = 0.11      # s odsłaniania na jedną jednostkę osi x (≈ jedną świecę)
 MIN_KROK, MAX_KROK = 1.5, 5.5
 PAUZA = 2.2           # s stop-klatki po każdym kroku
+POJAW = 1.6           # jednostek osi x (≈ świec) na wjazd przezroczystości elementu z atrybutem pojaw_od
 X_L, X_W = 0.06, 0.88
 
 
@@ -89,6 +90,7 @@ def _savefig(self, path, *a, **k):
 def plansze():
     """{ścieżka PNG planszy: (figura, segmenty)} ze wszystkich skryptów plansz."""
     T.Seg.__init__, T.Seg.candles, Figure.savefig = _seg_init, _seg_candles, _savefig
+    T.SSL_FVG_ZBLIZENIE = False   # SSL + IFVG: FVG na wykresie zamiast cięcia do powiększenia (PNG bez zmian)
     try:
         for fn in T.ALL + R.ALL + [I.main]:
             fn()
@@ -187,6 +189,11 @@ def odslon(info, p, a, b):
                 continue
             if isinstance(art, Rectangle) and art.get_zorder() <= 1 and art.get_x() <= x0 + 0.5:
                 continue                                  # tło panelu wskaźnika: widoczne od razu w całości
+            if hasattr(art, "pojaw_od"):                  # płynne pojawienie (np. luka FVG po 3. świecy)
+                if not hasattr(art, "alfa0"):
+                    art.alfa0 = art.get_alpha() if art.get_alpha() is not None else 1.0
+                f = min(1.0, max(0.0, (x - art.pojaw_od) / POJAW))
+                art.set_alpha(art.alfa0 * f * f * (3 - 2 * f))
             try:
                 art.set_clip_path(clip)
             except (AttributeError, TypeError):

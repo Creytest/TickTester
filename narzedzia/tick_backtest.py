@@ -239,6 +239,11 @@ def run_backtest(
     strategy.close): zamykają otwartą pozycję long / short na
     pierwszym ticku po zamknięciu świecy, bez otwierania nowej.
 
+    Opcjonalna kolumna exit_on_close: zamyka otwartą pozycję (long
+    lub short) na ostatnim ticku PRZED zamknięciem tej świecy, czyli
+    po cenie zamknięcia świecy — np. koniec sesji, gdy następny tick
+    byłby dopiero po przerwie. Na tej świecy nie może być buy / sell.
+
     bar_builder: opcjonalna funkcja ticki → świece zamiast świec
     czasowych (np. cegły Renko). Świece muszą mieć kolumnę
     close_time: chwilę zamknięcia; sygnał wykonuje się na pierwszym
@@ -372,12 +377,26 @@ def run_backtest(
         else np.zeros(len(bars), dtype=bool)
     )
 
+    exit_on_close = (
+        signals["exit_on_close"].astype(bool).to_numpy()
+        if "exit_on_close" in signals.columns
+        else np.zeros(len(bars), dtype=bool)
+    )
+
+    if (exit_on_close & (buy | sell)).any():
+        raise ValueError(
+            "exit_on_close nie może wypadać na świecy z buy / sell."
+        )
+
     signal_events = []
 
-    for i in np.flatnonzero(buy | sell | exit_long | exit_short):
+    for i in np.flatnonzero(
+        buy | sell | exit_long | exit_short | exit_on_close
+    ):
         signal_events.append(
             {
                 "time": close_times[i],
+                "on_close": bool(exit_on_close[i]),
                 "buy": bool(buy[i]),
                 "sell": bool(sell[i]),
                 "exit_long": bool(exit_long[i]),
@@ -557,6 +576,16 @@ def run_backtest(
                 side="left",
             )
         )
+
+        # Wyjście na zamknięciu świecy: ostatni tick przed jej końcem.
+        if event["on_close"]:
+            if engine.position is not None and i > 0:
+                # Nie wcześniej niż tick wejścia tej pozycji.
+                last = max(i - 1, trade_spans[-1][0])
+                flush_exits(last)
+                if engine.position is not None:
+                    close(last, "session_close")
+            continue
 
         if i >= n_ticks:
             break

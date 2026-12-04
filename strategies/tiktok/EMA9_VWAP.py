@@ -13,6 +13,16 @@ TIMEFRAMES = ["5min", "15min", "30min"]
 
 # Tylko shorty. Brak SL i TP: przecięcie w górę zamyka shorta
 # (exit_short), bez otwierania longa.
+#
+# NASZE ZAŁOŻENIE (Kamil, 2026-12-04; do adnotacji w opisie): przy
+# sesyjnym VWAP pozycja zamyka się najpóźniej na zamknięciu ostatniej
+# świecy sesji (17:00 NY). Autor tego nie mówi, ale gra intraday na
+# 30 min, a po resecie VWAP rano EMA porównywalibyśmy z zupełnie innym
+# VWAP-em — bez tego short wisiał przez noc do pierwszego przecięcia
+# w następnej sesji. Na ostatniej świecy sesji nie otwieramy shorta
+# (wszedłby dopiero w kolejnej sesji). Przy kotwicy "week" / "month"
+# to samo na końcu tygodnia / miesiąca; przy "none" bez zamknięcia.
+CLOSE_AT_SESSION_END = True
 OPPOSITE_SIGNAL = "ignore"
 SAME_SIGNAL = "ignore"
 
@@ -91,11 +101,12 @@ def generate_signals(bars: pd.DataFrame, length: int = 9) -> pd.DataFrame:
     """
     Short: EMA 9 przecina VWAP od góry (VWAP wg VWAP_ANCHOR,
     domyślnie sesyjny).
-    Wyjście: EMA 9 przecina VWAP od dołu. Brak SL i TP, brak longów.
+    Wyjście: EMA 9 przecina VWAP od dołu albo (CLOSE_AT_SESSION_END)
+    zamknięcie ostatniej świecy sesji. Brak SL i TP, brak longów.
     Przeskok VWAP na resecie kotwicy nie jest przecięciem.
 
     Wyjście:
-        buy (zawsze False), sell, exit_short.
+        buy (zawsze False), sell, exit_short, exit_on_close.
     """
     required = {"high", "low", "close", "volume"}
     missing = required - set(bars.columns)
@@ -122,10 +133,21 @@ def generate_signals(bars: pd.DataFrame, length: int = 9) -> pd.DataFrame:
     cross_up &= ~reset
     sell &= ~reset
 
+    # Ostatnia świeca sesji: zamknięcie po jej cenie zamknięcia
+    # (ostatni tick przed 17:00 NY), bez nowego shorta.
+    last_bar = groups != groups.shift(-1)
+    if CLOSE_AT_SESSION_END and VWAP_ANCHOR != "none":
+        sell &= ~last_bar
+        cross_up &= ~last_bar
+        on_close = last_bar
+    else:
+        on_close = pd.Series(False, index=bars.index)
+
     result = pd.DataFrame(index=bars.index)
     result["buy"] = False
     result["sell"] = sell.fillna(False).astype(bool)
     result["exit_short"] = cross_up.fillna(False).astype(bool)
+    result["exit_on_close"] = on_close.astype(bool)
     return result
 
 

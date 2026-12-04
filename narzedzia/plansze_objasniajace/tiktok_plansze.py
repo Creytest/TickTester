@@ -453,7 +453,7 @@ def ema9_vwap():
         s.line(vw, upto, YELLOW, lw=2.6, label="VWAP" if lab else None)
 
     fig = figure()
-    s = Seg(fig, 0, "1. EMA 9 I VWAP", "", n, (lo, hi))
+    s = Seg(fig, 0, "1. EMA 9 I VWAP", "VWAP resetuje się co sesję\n(17:00 czasu Nowego Jorku).", n, (lo, hi))
     s.candles(B, dn)
     lines(s, dn)
     s.ax.text(dn - 0.5, e9[dn - 1] + s.dy * 0.6, "EMA 9", color=FG, fontsize=16, fontweight="bold", va="bottom")
@@ -464,7 +464,7 @@ def ema9_vwap():
     lines(s, dn + 1)
     s.entry(dn, B[dn][3], RED, "short")
 
-    s = Seg(fig, 2, "3. EMA 9 NAD VWAP = WYJŚCIE", "Brak SL i TP.\nPozycja = 100% kapitału.", n, (lo, hi))
+    s = Seg(fig, 2, "3. EMA 9 NAD VWAP = WYJŚCIE", "Najpóźniej na końcu sesji.\nBez stop lossa. Pozycja = 100% kapitału.", n, (lo, hi))
     s.candles(B, n, {dn: RED, up: GREEN})
     lines(s, n)
     s.ax.text(n - 0.4, e9[n - 1] + s.dy * 0.5, "EMA 9", color=FG, fontsize=16, fontweight="bold", va="bottom")

@@ -45,7 +45,7 @@ import tiktok_plansze as T  # noqa: E402
 import reddit_plansze as R  # noqa: E402
 import ibs_plansza as I  # noqa: E402
 import zasady_dodatki as DOD  # noqa: E402
-from oprawa import Oprawa  # noqa: E402
+import oprawa  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Polygon  # noqa: E402
 
@@ -64,7 +64,7 @@ NAPIS = 0.8           # jednostek osi x na rozjaśnienie napisu na wykresie
 ZOOM = 0.03           # powolny najazd kamery przez całą animację (3% bliżej na końcu)
 WEJSCIE_TYT = 0.35    # s rozjaśniania tytułu i opisu nowego kroku
 SCIEMNIJ = 0.45       # s wygaszenia planszy przed sceną dodatkową
-OPRAWA = "karta"      # styl oprawy (oprawa.py: karta, terminal, swiatlo) dla animacji spoza STARY_STYL
+OPRAWA = "premium"    # styl oprawy (oprawa.py: premium, karta, terminal, swiatlo) dla animacji spoza STARY_STYL
 # Nazwy w stopce oprawy; bez wpisu: nazwa folderu wielkimi literami, _ jako spacja.
 TYTULY = {"SecondEntry": "SECOND ENTRY", "IBS_MeanReversion": "IBS MEAN REVERSION", "Renko_EMA9_20": "RENKO EMA 9/20",
           "EMA9_19_Scalping": "EMA 9/19 SCALPING", "RSI_90": "RSI 90%", "MOC_MOO": "MOC → MOO",
@@ -129,7 +129,7 @@ def plansze():
 # ============================================================
 
 def tytul_oprawy(folder: str) -> str:
-    return TYTULY.get(folder, folder.replace("_", " ").upper()) + "  ·  ZASADY"
+    return TYTULY.get(folder, folder.replace("_", " ").upper())
 
 
 def ffmpeg_ok() -> bool:
@@ -335,17 +335,18 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
         if nowy:
             najazd(segs, 1 + ZOOM * min(1.0, t / czas))
         p = min(1.0, (t - t_start) / d)
+        stan["w"] = p
         odslon(segs[j], _tempo(p) if nowy else p, a, b, nowy)
 
     sceny = [DOD.SCENY[n]() for n in dodatki]
     calosc = czas + (SCIEMNIJ if sceny else 0) + sum(dl for _, _, dl in sceny)
-    o = Oprawa(OPRAWA, tytul_oprawy(cel.parent.name), len(segs)) if nowy else None
+    o = oprawa.utworz(OPRAWA, tytul_oprawy(cel.parent.name), len(segs)) if nowy else None
 
-    def klatka(tresc, t, krok=None):
+    def klatka(tresc, t, krok=None, w_kroku=1.0):
         """Figura do zapisu: sama treść (stary styl) albo treść wklejona w oprawę."""
         if o is None:
             return tresc
-        o.postep(t / calosc, krok)
+        o.postep(t / calosc, krok, w_kroku)
         o.wstaw(tresc)
         return o.fig
 
@@ -354,7 +355,7 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
         with writer.saving(o.fig if o else fig, str(cel.with_suffix(".mp4")), dpi=100):
             for k in range(int(round(czas * FPS))):
                 update(k / FPS)
-                writer.fig = klatka(fig, k / FPS, stan["krok"])
+                writer.fig = klatka(fig, k / FPS, stan["krok"], stan["w"])
                 writer.grab_frame(facecolor=T.BG)
             if sceny:                                     # wygaszenie planszy przed sceną dodatkową
                 n = int(round(SCIEMNIJ * FPS))

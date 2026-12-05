@@ -2,8 +2,9 @@
 
   prog_50  TP 1:1: każda wygrana daje tyle, ile zabiera przegrana, więc 5 z 10 to zero,
            6 z 10 to już zysk; na osi Win Rate próg 50% i pas „koszty” tuż nad nim.
-  schody   Ruchome schody psują shorty: ten sam wyścig do ±TP/SL oglądany przez longa i shorta
-           na rynku, który średnio rośnie (symulacja jak 2_06_shorty_pod_prad z odcinka o trendzie).
+  schody   Ruchome schody psują shorty: 30 shortów na losowym wykresie bez schodów (połowa trafia TP),
+           potem ten sam losowy ruch dostaje stały wzrost: wachlarz ścieżek przechyla się w górę, część
+           shortów zamiast TP łapie SL (obok ich droga bez schodów), Win Rate shorta spada pod 50% (symulacja).
 
 Każda scena: (Scena, update(t), czas w s), kadr 1920×1080 jak plansze.
 Podgląd jednej sceny: python narzedzia/plansze_objasniajace/zasady_dodatki.py prog_50 [--png]
@@ -23,8 +24,7 @@ import matplotlib.patheffects as pe  # noqa: E402
 from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 
 import trend_animacje as TA  # noqa: E402
-from trend_animacje import (BG, FG, GREEN, RED, GREY, DIM, YELLOW, W, Scena, Linia, lin, gladko, pl,  # noqa: E402
-                            proc0)
+from trend_animacje import BG, FG, GREEN, RED, GREY, YELLOW, W, Scena, lin, gladko, pl, proc0  # noqa: E402
 
 
 def _ease(u: float) -> float:
@@ -59,7 +59,7 @@ def prog_50():
 
     wzor = sc.tekst(W / 2, 3.85, "", 34, FG, "Inter", "semibold")
     duzy = sc.tekst(W / 2, 2.85, "", 86, GREY, alpha=0)
-    T_ZERO, T_FLIP, T_OS = T_ROW + 0.3, T_ROW + 2.4, T_ROW + 4.6
+    T_FLIP, T_OS = T_ROW + 2.4, T_ROW + 4.6
 
     # oś Win Rate
     OX0, OX1, OY = 2.5, 13.5, 1.15
@@ -146,94 +146,227 @@ def _schodki(x0, y0, x1, y1, krok, faza):
     return xs, ys
 
 
+# parametry symulacji: dzienne wahania jak indeks akcji, schody = stały wzrost, TP = SL
+SCH_SIG, SCH_MU, SCH_A = 0.011, 0.0006, 0.05      # 1,1% dziennie, +0,06% dziennie (ok. 15% rocznie), ±5%
+SCH_N, SCH_DNI = 30, 100                           # wejść short, dni na osi
+
+
+def _sciezki_schodow(dol0=15, dol1=11, seed0=0):
+    """Skumulowany szum (bez dryfu) dla SCH_N wejść. Ziarno dobrane tak, że bez schodów dokładnie dol0 z SCH_N
+    ścieżek najpierw dochodzi do −a (TP shorta), a ze schodami dokładnie dol1 (teoria: 1 / (1 + exp(2μa/σ²))
+    ≈ 38%), i każda ścieżka rozstrzyga się w SCH_DNI dniach przy każdej sile schodów 0–1."""
+    ks = np.linspace(0, 1, 41)
+    t = np.arange(SCH_DNI + 1)
+    for seed in range(seed0, seed0 + 50000):
+        rng = np.random.default_rng(seed)
+        z = np.c_[np.zeros(SCH_N), np.cumsum(rng.normal(0, SCH_SIG, (SCH_N, SCH_DNI)), axis=1)]
+        dol = []
+        for k in ks:
+            x = z + SCH_MU * k * t
+            hit = np.abs(x) >= SCH_A
+            if not hit.any(axis=1).all():
+                break
+            first = hit.argmax(axis=1)
+            dol.append(int((x[np.arange(SCH_N), first] < 0).sum()))
+        if len(dol) == len(ks) and dol[0] == dol0 and dol[-1] == dol1:
+            return z
+    raise ValueError("nie znaleziono ziarna")
+
+
+def _do_dotkniecia(z, k):
+    """Ścieżka z dryfem k·μ ucięta na pierwszym dotknięciu ±a (ostatni punkt dokładnie na ±a)."""
+    t = np.arange(len(z))
+    x = z + SCH_MU * k * t
+    i = int(np.argmax(np.abs(x) >= SCH_A))
+    x = x[:i + 1].copy()
+    x[-1] = SCH_A if x[-1] > 0 else -SCH_A
+    return x
+
+
 def schody():
-    """Ten sam wyścig do ±a oglądany przez longa i shorta. Średni wzrost (schody) przechyla wyścig w górę:
-    long częściej trafia TP, short częściej SL. Parametry dzienne jak złoto, TP = SL = 3,4%."""
-    a_pct = 3.4
-    a = a_pct / 100
-    MU, SIG, NDNI, ILE = 0.00044, 0.011, 90, 40
-    sciezki = TA._wyscigi(MU, SIG, a, NDNI, ILE, gora=22)
+    """Ruchome schody psują shorty. Najpierw 30 shortów na wykresie bez schodów (połowa trafia TP),
+    potem ten sam losowy ruch dostaje schody: cały wachlarz ścieżek przechyla się w górę, część shortów
+    zamiast TP łapie SL (błysk), Win Rate shorta zjeżdża pod 50%. Symulacja, parametry w stopce."""
+    Z = _sciezki_schodow()
     sc = Scena()
     ax = sc.ax
-    sc.tekst(W / 2, 8.25, "RUCHOME SCHODY PSUJĄ SHORTY", 56)
-    X0, X1, YM = 2.2, 11.0, 4.3
-    SY = 1.95 / a
-    fx = lambda d: X0 + (X1 - X0) * np.asarray(d) / NDNI  # noqa: E731
-    fy = lambda v: YM + SY * np.asarray(v)  # noqa: E731
-    elem_poz = []
-    for v, kol_l, kol_s, t_l, t_s in [(a, GREEN, RED, "LONG: TAKE PROFIT", "SHORT: STOP LOSS"),
-                                      (-a, RED, GREEN, "LONG: STOP LOSS", "SHORT: TAKE PROFIT")]:
-        l, = ax.plot([X0, X1], [fy(v)] * 2, color=GREY, lw=2.5, alpha=0, zorder=2)
-        s = 1 if v > 0 else -1
-        e1 = sc.tekst(X0 + 0.1, fy(v) + s * 0.32, t_l, 22, kol_l, "Inter", "semibold", ha="left", alpha=0)
-        e2 = sc.tekst(X0 + 0.1, fy(v) + s * 0.72, t_s, 22, kol_s, "Inter", "semibold", ha="left", alpha=0)
-        e3 = sc.tekst(X1 + 0.1, fy(v), f"{'+' if v > 0 else '−'}{pl(a_pct)}%", 22, GREY, "Inter", ha="left",
-                      alpha=0)
-        elem_poz += [l, e1, e2, e3]
-    wej, = ax.plot([X0], [YM], "o", ms=16, color=FG, mec=BG, mew=2.5, zorder=8, alpha=0)
-    twej = sc.tekst(X0 - 0.15, YM, "WEJŚCIE", 20, FG, "Inter", "semibold", ha="right", alpha=0)
-    # schody: średni wzrost od wejścia; stopnie jadą w górę jak ruchome schody
-    D_SCH = 75                                         # schody kończą się tuż pod TP longa
-    SX1, SY1 = fx(D_SCH), fy(MU * D_SCH)
-    sch_ln, = ax.plot([], [], color=YELLOW, lw=3, alpha=0.9, zorder=3, solid_joinstyle="miter")
-    D_TXT = 0.62 * NDNI
-    stxt = sc.tekst(fx(D_TXT) + 0.15, fy(MU * D_TXT) - 0.45, "ruchome schody", 26, YELLOW, ha="left", alpha=0,
-                    zorder=9, path_effects=[pe.withStroke(linewidth=8, foreground=BG)])
-    linie = []
-    T0, ODST, TEMPO = 3.4, 0.19, 75.0
-    for i, p in enumerate(sciezki):
-        kol = GREEN if p[-1] > 0 else RED
-        lnk = Linia(ax, fx(np.arange(len(p))), fy(p), color=kol, lw=2.2, zorder=4)
-        kr, = ax.plot([fx(len(p) - 1)], [fy(p[-1])], "o", ms=9, color=kol, mec=BG, mew=1.5, zorder=5, alpha=0)
-        ts = T0 + ODST * i
-        linie.append((lnk, kr, ts, ts + (len(p) - 1) / TEMPO, p[-1] > 0))
-    T_KON = max(l[3] for l in linie)
-    PX0 = 12.3
-    sc.tekst(PX0, 6.35, "LONG", 40, GREEN, ha="left")
-    sc.tekst(PX0, 3.75, "SHORT", 40, RED, ha="left")
-    lt = sc.tekst(PX0, 5.65, "", 24, GREY, "Inter", ha="left")
-    st = sc.tekst(PX0, 3.05, "", 24, GREY, "Inter", ha="left")
-    lp = sc.tekst(PX0, 4.85, "", 54, GREEN, ha="left", alpha=0)
-    sp = sc.tekst(PX0, 2.25, "", 54, RED, ha="left", alpha=0)
-    sc.tekst(W / 2, 0.3, f"symulacja: dzienne wahania i średni wzrost jak złoto · TP = SL = {pl(a_pct)}% · "
-             f"{ILE} losowych wejść", 16, GREY, "Inter")
+    sc.tekst(W / 2, 8.3, "RUCHOME SCHODY PSUJĄ SHORTY", 56)
+    X0, X1, YM = 1.75, 9.95, 4.15
+    SY = 2.05 / SCH_A
+    fx = lambda d: X0 + (X1 - X0) * np.asarray(d, float) / SCH_DNI  # noqa: E731
+    fy = lambda v: YM + SY * np.asarray(v, float)  # noqa: E731
+    Y_SL, Y_TP = fy(SCH_A), fy(-SCH_A)
+
+    # poziomy SL i TP shorta
+    stale = []
+    for y, kol, napis in [(Y_SL, RED, "SL SHORTA"), (Y_TP, GREEN, "TP SHORTA")]:
+        stale.append(ax.plot([X0, X1], [y, y], color=kol, lw=2.4, alpha=0, zorder=2)[0])
+        stale.append(sc.tekst(X1 + 0.12, y + 0.02, napis, 20, kol, "Inter", "bold", ha="left", alpha=0))
+        stale.append(sc.tekst(X1 + 0.12, y - 0.36, f"{'+' if y > YM else '−'}{pl(100 * SCH_A, 0)}%", 18, GREY,
+                              "Inter", ha="left", alpha=0))
+    wej, = ax.plot([X0], [YM], "o", ms=15, color=FG, mec=BG, mew=2.5, zorder=9, alpha=0)
+    twej = sc.tekst(X0 - 0.2, YM, "SHORT", 22, RED, ha="right", alpha=0)
+
+    # podłoga (bez schodów) i ruchome schody
+    podloga, = ax.plot([X0, X1], [YM, YM], color=GREY, lw=2, ls=(0, (5, 5)), alpha=0, zorder=1)
+    sch_ln, = ax.plot([], [], color=YELLOW, lw=3.2, zorder=3, solid_joinstyle="miter", solid_capstyle="butt")
+    sch_fill = ax.fill([X0], [YM], color=YELLOW, alpha=0, lw=0, zorder=1)[0]
+    sch_txt = sc.tekst(0, 0, "ruchome schody", 26, YELLOW, alpha=0, zorder=10,
+                       path_effects=[pe.withStroke(linewidth=8, foreground=BG)])
+
+    # etykieta fazy
+    faza = [sc.tekst(X0, 7.25, s, 22, col, "Inter", "bold", ha="left", alpha=0,
+                     bbox=dict(boxstyle="round,pad=0.45,rounding_size=0.6", fc="none", ec=col, lw=2))
+            for s, col in [("BEZ SCHODÓW", GREY), ("ZE SCHODAMI", YELLOW)]]
+
+    # ścieżki: rysowanie bez schodów, potem przechył
+    T_SC0, ODST, TEMPO = 0.9, 0.11, 95.0
+    sciezki = []
+    for i, z in enumerate(Z):
+        x0 = _do_dotkniecia(z, 0.0)
+        ln, = ax.plot([], [], lw=2.0, zorder=4, solid_capstyle="round", solid_joinstyle="round")
+        kr, = ax.plot([], [], "o", ms=8, mec=BG, mew=1.4, zorder=6)
+        duch, = ax.plot(fx(np.arange(len(x0))), fy(x0), color=GREEN, lw=1.8, ls=(0, (4, 3)), alpha=0, zorder=3)
+        ts = T_SC0 + ODST * i
+        # przy jakiej sile schodów ten short zmienia wynik (TP → SL); schody tylko podnoszą ścieżkę,
+        # więc zmiana jest najwyżej jedna i zawsze w tę stronę
+        k_flip = None
+        if x0[-1] < 0:
+            for k in np.linspace(0, 1, 401):
+                if _do_dotkniecia(z, k)[-1] > 0:
+                    k_flip = k
+                    break
+        sciezki.append(dict(z=z, x0=x0, ln=ln, kr=kr, duch=duch, ts=ts, te=ts + (len(x0) - 1) / TEMPO,
+                            k_flip=k_flip))
+    T_RYS = max(s["te"] for s in sciezki)
+    T_FAZA = T_RYS + 0.5            # zmiana etykiety
+    TM0, TM1 = T_FAZA + 0.6, T_FAZA + 3.6
+    T_KON = TM1 + 3.6
+    tt = np.linspace(TM0, TM1, 3001)
+    kk = np.array([gladko(t, TM0, TM1) for t in tt])
+    for s in sciezki:
+        s["t_flip"] = float(tt[np.argmax(kk >= s["k_flip"])]) if s["k_flip"] is not None else None
+
+    # prawa kolumna: liczniki
+    PX = 12.0
+    sc.tekst(PX, 6.75, "SHORT", 46, RED, ha="left")
+    s_licz = sc.tekst(PX, 6.05, "", 22, GREY, "Inter", ha="left")
+    s_duzy = sc.tekst(PX - 0.04, 4.95, "", 100, FG, ha="left", alpha=0)
+    s_przed = sc.tekst(PX, 4.0, "bez schodów: 50%", 20, GREY, "Inter", ha="left", alpha=0)
+    s_flip = sc.tekst(PX, 3.55, "", 20, RED, "Inter", "semibold", ha="left", alpha=0)
+    l_txt = sc.tekst(PX, 2.85, "", 22, GREEN, "Inter", "semibold", ha="left", alpha=0)
+    # oś Win Rate (jak w scenie z progiem 50%)
+    AX0, AX1, AY = PX, 15.6, 1.3
+    fwr = lambda p: AX0 + (AX1 - AX0) * p / 100  # noqa: E731
+    os_el = [ax.add_patch(Rectangle((fwr(0), AY - 0.06), fwr(50) - fwr(0), 0.12, fc=RED, lw=0, alpha=0, zorder=2)),
+             ax.add_patch(Rectangle((fwr(50), AY - 0.06), fwr(100) - fwr(50), 0.12, fc=GREEN, lw=0, alpha=0,
+                                    zorder=2)),
+             ax.plot([fwr(50)] * 2, [AY - 0.3, AY + 0.3], color=FG, lw=3, alpha=0, zorder=3)[0],
+             sc.tekst(fwr(50), AY - 0.55, "50%", 22, FG, alpha=0),
+             sc.tekst(AX0, AY + 0.42, "WIN RATE SHORTA", 15, GREY, "Inter", "semibold", ha="left", alpha=0)]
+    wr_dot, = ax.plot([fwr(50)], [AY], "o", ms=17, color=FG, mec=BG, mew=2.5, zorder=5, alpha=0)
+
+    sc.tekst(W / 2, 0.32, f"symulacja: te same losowe wahania (1,1% dziennie), schody = stały wzrost ok. 15% rocznie"
+             f" · TP = SL = {pl(100 * SCH_A, 0)}% · {SCH_N} shortów", 16, GREY, "Inter")
 
     def update(t):
-        a1 = gladko(t, 0.3, 0.8)
-        for e in elem_poz:
-            e.set_alpha(a1 * (0.9 if hasattr(e, "get_xydata") else 1))
+        a1 = gladko(t, 0.2, 0.7)
+        for e in stale:
+            e.set_alpha(a1 * (0.85 if hasattr(e, "get_xydata") else 1))
         wej.set_alpha(a1)
         twej.set_alpha(a1)
-        # schody wysuwają się od wejścia, potem stopnie płyną w górę (pełny stopień na 1,2 s)
-        u = lin(t, 1.4, 2.8)
-        if u > 0:
-            xe = X0 + (SX1 - X0) * u
-            ye = YM + (SY1 - YM) * u
-            xs, ys = _schodki(X0, YM, xe, ye, 0.55, (t / 1.2) % 1)
+        podloga.set_alpha(0.8 * gladko(t, 0.4, 0.9))
+        # etykieta fazy
+        f2 = gladko(t, T_FAZA, T_FAZA + 0.4)
+        for e, al in zip(faza, (gladko(t, 0.3, 0.8) * (1 - f2), f2)):
+            e.set_alpha(al)
+            e.get_bbox_patch().set_alpha(al)
+        k = gladko(t, TM0, TM1)
+        # schody: rosną z podłogi, stopnie jadą w górę; kończą się na poziomie SL shorta
+        if k > 0.002:
+            d_end = min(SCH_DNI, SCH_A / (SCH_MU * k))
+            xe, ye = fx(d_end), fy(SCH_MU * k * d_end)
+            xs, ys = _schodki(X0, YM, xe, ye, 0.5, (t / 1.1) % 1)
             sch_ln.set_data(xs, ys)
+            sch_ln.set_alpha(min(1.0, k * 4))
+            sch_fill.set_xy(np.c_[np.r_[xs, xe, X0], np.r_[ys, YM, YM]])
+            sch_fill.set_alpha(0.10 * min(1.0, k * 4))
+            sch_txt.set_position((fx(0.55 * d_end) + 0.35, fy(SCH_MU * k * 0.55 * d_end) + 0.55))
+            sch_txt.set_alpha(gladko(t, TM0 + 0.8, TM0 + 1.4))
         else:
             sch_ln.set_data([], [])
-        stxt.set_alpha(gladko(t, 2.6, 3.0))
-        n = g = 0
-        for lnk, kr, ts, te, up in linie:
-            lnk.do(lin(t, ts, te))
-            if t >= te:
-                n += 1
-                g += up
-                lnk.ln.set_alpha(1 - 0.72 * lin(t, te, te + 0.6))
-                kr.set_alpha(1 - 0.6 * lin(t, te, te + 0.6))
+            sch_fill.set_alpha(0)
+            sch_txt.set_alpha(0)
+        n = dol = flipy = 0
+        for s in sciezki:
+            if t < s["ts"]:
+                s["ln"].set_data([], [])
+                s["kr"].set_data([], [])
+                continue
+            if k > 0:
+                x = _do_dotkniecia(s["z"], k)
+                u = 1.0
             else:
-                lnk.ln.set_alpha(1)
-                kr.set_alpha(0)
-        lt.set_text(f"trafia TP: {g} z {n}" if n else "")
-        st.set_text(f"trafia TP: {n - g} z {n}" if n else "")
-        b = gladko(t, T_KON + 0.3, T_KON + 0.7)
-        lp.set_text(proc0(100 * g / max(n, 1)))
-        sp.set_text(proc0(100 * (n - g) / max(n, 1)))
-        lp.set_alpha(b)
-        sp.set_alpha(b)
+                x = s["x0"]
+                u = lin(t, s["ts"], s["te"])
+            m = max(1, int(np.ceil(u * (len(x) - 1))))
+            xs = fx(np.arange(m + 1))
+            ys = fy(x[:m + 1])
+            if u < 1:                                   # część odcinka do bieżącego dnia
+                f = u * (len(x) - 1) - (m - 1)
+                xs[-1] = xs[-2] + (xs[-1] - xs[-2]) * f
+                ys[-1] = ys[-2] + (ys[-1] - ys[-2]) * f
+            s["ln"].set_data(xs, ys)
+            gotowa = u >= 1
+            gora = x[-1] > 0
+            kol = RED if gora else GREEN
+            blysk = 0.0
+            if s["t_flip"] is not None and t >= s["t_flip"]:
+                blysk = 1 - lin(t, s["t_flip"], s["t_flip"] + 0.7)
+                flipy += 1
+            zepsuty = s["t_flip"] is not None and t >= s["t_flip"]
+            s["ln"].set_color(TA.mix(kol, FG, 0.8 * blysk))
+            s["ln"].set_linewidth((3.0 if zepsuty else 2.0) + 3.0 * blysk)
+            dim = 0.0 if not gotowa else lin(t, s["te"], s["te"] + 0.5)
+            # po przechyle: shorty zepsute przez schody zostają wyraźne (obok ich droga bez schodów),
+            # reszta przygasa
+            s["ln"].set_alpha(1.0 if zepsuty else 1 - 0.55 * dim - 0.25 * gladko(t, TM1, TM1 + 0.8))
+            s["ln"].set_zorder(5 if zepsuty else 4)
+            s["duch"].set_alpha(0.75 * lin(t, s["t_flip"], s["t_flip"] + 0.5) if zepsuty else 0.0)
+            if gotowa:
+                s["kr"].set_data([xs[-1]], [ys[-1]])
+                s["kr"].set_color(kol)
+                s["kr"].set_markeredgecolor(BG)
+                s["kr"].set_markersize(8 + 9 * blysk)
+                n += 1
+                dol += not gora
+            else:
+                s["kr"].set_data([], [])
+        if n:
+            s_licz.set_text(f"trafia TP: {dol} z {n}")
+            pr = 100 * dol / n
+            s_duzy.set_text(proc0(pr))
+            s_duzy.set_color(RED if pr < 49.5 else FG)
+            s_duzy.set_alpha(1.0)
+            l_txt.set_text(f"long: TP w {n - dol} z {n} ({proc0(100 * (n - dol) / n)})")
+            l_txt.set_alpha(gladko(t, TM0, TM0 + 0.5))
+        else:
+            s_licz.set_text("")
+            s_duzy.set_alpha(0)
+        s_przed.set_alpha(gladko(t, TM0, TM0 + 0.5))
+        s_flip.set_text(f"{flipy} {'short' if flipy == 1 else 'shorty' if 2 <= flipy % 10 <= 4 and not 12 <= flipy % 100 <= 14 else 'shortów'}: z TP na SL"
+                        if flipy else "")
+        s_flip.set_alpha(1.0 if flipy else 0.0)
+        b = gladko(t, T_RYS - 0.2, T_RYS + 0.4)
+        for e in os_el:
+            e.set_alpha(b)
+        wr_dot.set_alpha(b)
+        if n:
+            wr = 100 * dol / n if t >= T_RYS else 50.0
+            wr_dot.set_xdata([fwr(wr)])
+            wr_dot.set_color(RED if wr < 49.5 else FG)
 
-    return sc, update, T_KON + 2.5
+    return sc, update, T_KON
 
 
 SCENY = {"prog_50": prog_50, "schody": schody}

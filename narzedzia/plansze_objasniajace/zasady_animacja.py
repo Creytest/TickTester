@@ -9,7 +9,9 @@ ibs_plansza.py), przechwytuje gotową figurę zamiast zapisu PNG i pokazuje ją 
   - świece i znaczniki rosną od środka i się rozjaśniają, napisy się rozjaśniają, tytuł kroku wjeżdża
     przezroczystością, a cały kadr powoli się przybliża (ZOOM),
   - dla strategii z DODATKI po kroku 3. plansza gaśnie i w tym samym MP4 lecą sceny z zasady_dodatki.py
-    (np. Second Entry: próg 50% przy TP 1:1 i ruchome schody psujące shorty).
+    (np. Second Entry: próg 50% przy TP 1:1 i ruchome schody psujące shorty),
+  - całość w oprawie z oprawa.py (gradient, karta, nagłówek z krokami, znak kanału); odcinki ze STARY_STYL
+    (TikTok, film już zmontowany) zostają bez oprawy i bez nowych efektów, MP4 bajt w bajt jak wcześniej.
 Każda zmiana planszy 1-2-3 przechodzi więc od razu do animacji.
 
 Użycie:
@@ -64,7 +66,6 @@ NAPIS = 0.8           # jednostek osi x na rozjaśnienie napisu na wykresie
 ZOOM = 0.03           # powolny najazd kamery przez całą animację (3% bliżej na końcu)
 WEJSCIE_TYT = 0.35    # s rozjaśniania tytułu i opisu nowego kroku
 SCIEMNIJ = 0.45       # s wygaszenia planszy przed sceną dodatkową
-OPRAWA = "premium"    # styl oprawy (oprawa.py: premium, karta, terminal, swiatlo) dla animacji spoza STARY_STYL
 # Nazwy w stopce oprawy; bez wpisu: nazwa folderu wielkimi literami, _ jako spacja.
 TYTULY = {"SecondEntry": "SECOND ENTRY", "IBS_MeanReversion": "IBS MEAN REVERSION", "Renko_EMA9_20": "RENKO EMA 9/20",
           "EMA9_19_Scalping": "EMA 9/19 SCALPING", "RSI_90": "RSI 90%", "MOC_MOO": "MOC → MOO",
@@ -339,49 +340,52 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
         odslon(segs[j], _tempo(p) if nowy else p, a, b, nowy)
 
     sceny = [DOD.SCENY[n]() for n in dodatki]
-    calosc = czas + (SCIEMNIJ if sceny else 0) + sum(dl for _, _, dl in sceny)
-    o = oprawa.utworz(OPRAWA, tytul_oprawy(cel.parent.name), len(segs)) if nowy else None
+    o = (oprawa.OprawaPremium(tytul_oprawy(cel.parent.name), len(segs), oprawa.ZRODLA.get(cel.parent.parent.name))
+         if nowy else None)
+    ost = len(segs) - 1
 
-    def klatka(tresc, t, krok=None, w_kroku=1.0):
-        """Figura do zapisu: sama treść (stary styl) albo treść wklejona w oprawę."""
-        if o is None:
-            return tresc
-        o.postep(t / calosc, krok, w_kroku)
-        o.wstaw(tresc)
-        return o.fig
-
-    if video:
+    if video and o is None:                               # stary styl (TikTok): klatki prosto z matplotlib
         writer = FFMpegWriter(fps=FPS, codec="libx264", bitrate=12000, extra_args=YUV_BT709)
-        with writer.saving(o.fig if o else fig, str(cel.with_suffix(".mp4")), dpi=100):
+        with writer.saving(fig, str(cel.with_suffix(".mp4")), dpi=100):
             for k in range(int(round(czas * FPS))):
                 update(k / FPS)
-                writer.fig = klatka(fig, k / FPS, stan["krok"], stan["w"])
                 writer.grab_frame(facecolor=T.BG)
             if sceny:                                     # wygaszenie planszy przed sceną dodatkową
+                zaslona = fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, fc=T.BG, lw=0,
+                                                   zorder=100, alpha=0))
                 n = int(round(SCIEMNIJ * FPS))
-                zaslona = None if o else fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure,
-                                                                  fc=T.BG, lw=0, zorder=100, alpha=0))
                 for k in range(n):
-                    u = min(1.0, (k + 1) / n)
-                    if o:
-                        o.im.set_alpha(1 - u)
-                        o.postep((czas + k / FPS) / calosc, len(segs) - 1)
-                        writer.fig = o.fig
-                    else:
-                        zaslona.set_alpha(u)
-                        writer.fig = fig
+                    zaslona.set_alpha(min(1.0, (k + 1) / n))
                     writer.grab_frame(facecolor=T.BG)
-                if o:
-                    o.im.set_alpha(1.0)
-            t_sc = czas + (SCIEMNIJ if sceny else 0)
+                czas += n / FPS
+            for sc, upd, dl in sceny:
+                writer.fig = sc.fig
+                for k in range(int(round(dl * FPS))):
+                    upd(k / FPS)
+                    writer.grab_frame(facecolor=T.BG)
+                plt.close(sc.fig)
+                czas += dl
+            writer.fig = fig
+    elif video:                                           # oprawa: klatki składa numpy (oprawa.py)
+        with oprawa.Wideo(cel.with_suffix(".mp4"), FPS, 12000, YUV_BT709) as w:
+            for k in range(int(round(czas * FPS))):
+                update(k / FPS)
+                o.ustaw(k / FPS, stan["krok"], stan["w"])
+                w.zapisz(o.klatka(fig))
+            if sceny:                                     # wygaszenie planszy przed sceną dodatkową
+                n = int(round(SCIEMNIJ * FPS))
+                for k in range(n):
+                    o.ustaw(czas + k / FPS, ost, 1.0, alfa_tresci=1 - min(1.0, (k + 1) / n), numer=False)
+                    w.zapisz(o.klatka(fig))
+                czas += n / FPS
             for sc, upd, dl in sceny:
                 for k in range(int(round(dl * FPS))):
                     upd(k / FPS)
-                    writer.fig = klatka(sc.fig, t_sc + k / FPS, len(segs) - 1)
-                    writer.grab_frame(facecolor=T.BG)
+                    o.ustaw(czas + k / FPS, ost, 1.0, numer=False)
+                    w.zapisz(o.klatka(sc.fig))
                 plt.close(sc.fig)
-                t_sc += dl
-            czas = calosc
+                czas += dl
+    if video:
         print(f"  {cel.with_suffix('.mp4')}  ({czas:.0f} s)")
         # Stara nazwa sprzed 2026-11-26 bywa w timeline DaVinci: jeśli jest, nadpisujemy ją tą samą treścią.
         stary = cel.parent / "zasady_animacja.mp4"
@@ -392,11 +396,14 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
         update(czas)
         for sc, _, _ in sceny:
             plt.close(sc.fig)
-        klatka(fig, czas, len(segs) - 1).savefig(cel.parent / "zasady_animacja.png", facecolor=T.BG)
+        if o is None:
+            fig.savefig(cel.parent / "zasady_animacja.png", facecolor=T.BG)
+        else:
+            o.ustaw(czas, ost, 1.0)
+            o.ustaw(czas + 1.0, ost, 1.0)
+            plt.imsave(cel.parent / "zasady_animacja.png", o.klatka(fig))
         print(f"  {cel.parent / 'zasady_animacja.png'}")
     plt.close(fig)
-    if o:
-        plt.close(o.fig)
 
 
 def main():

@@ -12,8 +12,8 @@ Elementy (każdy można wyłączyć w ELEMENTY):
   kropka      pulsująca zielona kropka za nazwą strategii
   logo        logo kanału (logo/logo_backtest_internetu.png, bez motta) w lewym dolnym rogu
   zrodlo      źródło strategii w prawym dolnym rogu (REDDIT, STRATEGIE OD AI…)
-  kroki       „KROK x Z n” i paski postępu w nagłówku (domyślnie WYŁĄCZONE: przy cięciu pod lektora
-              ładujący się pasek zdradza cięcia)
+  kroki       „KROK x Z n” i paski kroków w nagłówku; pasek bieżącego kroku zapala się od razu cały
+              (LADOWANIE_PASKA = False), bo przy cięciu pod lektora ładujący się pasek zdradzałby cięcia
 
 Klatki składa numpy (tło liczone raz, ruchome elementy jako gotowe obrazki), a nie matplotlib,
 bo zapis całego kadru 1080p przez matplotlib trwał ~0,3 s na klatkę. Zapis MP4: klasa Wideo (ffmpeg).
@@ -39,7 +39,9 @@ PW, PH = 1920, 1080
 MARKA = "BACKTEST INTERNETU"
 ELEMENTY = {"ramka": True, "narozniki": True, "linijki": True, "numer": True, "kropka": True, "logo": True,
             "zrodlo": True,
-            "kroki": False}   # „KROK x Z n” + ładujące się paski — wyłączone (Kamil 05.12: tnie filmy pod voiceover)
+            "kroki": True}
+# Kamil 05.12: tnie animacje pod voiceover, więc pasek kroku nie może się „ładować” — zapala się od razu cały
+LADOWANIE_PASKA = False
 ZRODLA = {"Reddit": "REDDIT", "AI": "STRATEGIE OD AI", "Ksiazki": "Z KSIĄŻKI", "YouTube": "YOUTUBE",
           "TradingView": "TRADINGVIEW", "TradingViewPorownawcze": "TRADINGVIEW"}
 LOGO = Path(__file__).with_name("logo") / "logo_backtest_internetu.png"   # logo Kamila, bez motta
@@ -328,7 +330,7 @@ class OprawaPremium:
             reg += b[..., :3].astype(np.float32) * (A / 255)
         # nagłówek: paski kroków, licznik, kropka
         for i in range(self.kroki if ELEMENTY["kroki"] else 0):
-            f = 1.0 if i < self.krok else (self.w_kroku if i == self.krok else 0.0)
+            f = 1.0 if i < self.krok else ((self.w_kroku if LADOWANIE_PASKA else 1.0) if i == self.krok else 0.0)
             if f > 0.01:
                 self.pasek.nałóż(img, dx=i * (self.sw + self.sg), szer=self.sw * f + 0.5)
         if ELEMENTY["kroki"]:

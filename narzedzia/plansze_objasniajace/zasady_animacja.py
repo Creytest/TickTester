@@ -9,7 +9,9 @@ ibs_plansza.py), przechwytuje gotową figurę zamiast zapisu PNG i pokazuje ją 
   - świece i znaczniki rosną od środka i się rozjaśniają, napisy się rozjaśniają, tytuł kroku wjeżdża
     przezroczystością, a cały kadr powoli się przybliża (ZOOM),
   - dla strategii z DODATKI po kroku 3. plansza gaśnie i w tym samym MP4 lecą sceny z zasady_dodatki.py
-    (np. Second Entry: próg 50% przy TP 1:1 i ruchome schody psujące shorty).
+    (np. Second Entry: próg 50% przy TP 1:1 i ruchome schody psujące shorty),
+  - całość w oprawie z oprawa.py (gradient, karta, nagłówek z krokami, znak kanału); odcinki ze STARY_STYL
+    (TikTok, film już zmontowany) zostają bez oprawy i bez nowych efektów, MP4 bajt w bajt jak wcześniej.
 Każda zmiana planszy 1-2-3 przechodzi więc od razu do animacji.
 
 Użycie:
@@ -45,6 +47,7 @@ import tiktok_plansze as T  # noqa: E402
 import reddit_plansze as R  # noqa: E402
 import ibs_plansza as I  # noqa: E402
 import zasady_dodatki as DOD  # noqa: E402
+import oprawa  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Polygon  # noqa: E402
 
@@ -63,6 +66,12 @@ NAPIS = 0.8           # jednostek osi x na rozjaśnienie napisu na wykresie
 ZOOM = 0.03           # powolny najazd kamery przez całą animację (3% bliżej na końcu)
 WEJSCIE_TYT = 0.35    # s rozjaśniania tytułu i opisu nowego kroku
 SCIEMNIJ = 0.45       # s wygaszenia planszy przed sceną dodatkową
+# Nazwy w stopce oprawy; bez wpisu: nazwa folderu wielkimi literami, _ jako spacja.
+TYTULY = {"SecondEntry": "SECOND ENTRY", "IBS_MeanReversion": "IBS MEAN REVERSION", "Renko_EMA9_20": "RENKO EMA 9/20",
+          "EMA9_19_Scalping": "EMA 9/19 SCALPING", "RSI_90": "RSI 90%", "MOC_MOO": "MOC → MOO",
+          "Gold_ThuFri": "ZŁOTO: CZWARTEK–PIĄTEK", "ATH_ATR": "NOWY ATH + ATR", "IBS_GoldFutures": "IBS: ZŁOTO",
+          "HolyGrail": "HOLY GRAIL"}
+STARY_STYL = {"TikTok"}   # odcinki (foldery w nagrania/) bez nowego wyglądu: film zmontowany, MP4 bez zmian
 # Sceny dopinane na końcu animacji wybranych strategii (zasady_dodatki.py), po kroku 3.
 DODATKI = {
     "SecondEntry": ("prog_50", "schody"),
@@ -119,6 +128,10 @@ def plansze():
 # ============================================================
 # ANIMACJA JEDNEJ PLANSZY
 # ============================================================
+
+def tytul_oprawy(folder: str) -> str:
+    return TYTULY.get(folder, folder.replace("_", " ").upper())
+
 
 def ffmpeg_ok() -> bool:
     try:
@@ -247,7 +260,7 @@ def _rosnij(art, f):
         art.set_height(h * e)
 
 
-def odslon(info, p, a, b):
+def odslon(info, p, a, b, nowy=True):
     """Postęp p (0–1): na osiach ceny/wskaźnika odsłonięte x ≤ a + (b − a)·p, na innych osiach
     segmentu (np. własne rysunki) ten sam ułamek ich szerokości. Reszta ukryta.
     Świece i znaczniki nie wyjeżdżają spod kurtyny, tylko rosną od środka i się rozjaśniają,
@@ -265,6 +278,9 @@ def odslon(info, p, a, b):
                 if art.get_transform() == ax.transData and art.get_text():
                     if not hasattr(art, "alfa_t"):
                         art.alfa_t = art.get_alpha() if art.get_alpha() is not None else 1.0
+                    if not nowy:                          # styl sprzed 2026-12-05 (TikTok)
+                        art.set_visible(art.get_position()[0] <= x + 0.3)
+                        continue
                     f = min(1.0, max(0.0, (x + 0.3 - art.get_position()[0]) / NAPIS + 0.15))
                     art.set_visible(f > 0)
                     art.set_alpha(art.alfa_t * f * f * (3 - 2 * f))
@@ -276,7 +292,7 @@ def odslon(info, p, a, b):
                     art.alfa0 = art.get_alpha() if art.get_alpha() is not None else 1.0
                 f = min(1.0, max(0.0, (x - art.pojaw_od) / POJAW))
                 art.set_alpha(art.alfa0 * f * f * (3 - 2 * f))
-            elif na_osi and (xc := _punkt(art)) is not None:
+            elif nowy and na_osi and (xc := _punkt(art)) is not None:
                 _rosnij(art, min(1.0, max(0.0, (x - xc + 0.5) / ROSNIE)))
                 continue
             try:
@@ -290,7 +306,7 @@ def _tempo(p: float) -> float:
     return 0.7 * p + 0.3 * p * p * (3 - 2 * p)
 
 
-def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
+def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
     przypisz(fig, segs)
     # plan: (krok, start x, koniec x, czas)
     plan, start = [], None
@@ -314,27 +330,35 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
         if stan["krok"] != j:
             pokaz_krok(fig, segs, j)
             stan["krok"] = j
-        wej = min(1.0, (t - t_start) / WEJSCIE_TYT)
+        wej = min(1.0, (t - t_start) / WEJSCIE_TYT) if nowy else 1.0
         for tx in segs[j].texts[:2]:
             tx.set_alpha(wej * wej * (3 - 2 * wej))
-        najazd(segs, 1 + ZOOM * min(1.0, t / czas))
+        if nowy:
+            najazd(segs, 1 + ZOOM * min(1.0, t / czas))
         p = min(1.0, (t - t_start) / d)
-        odslon(segs[j], _tempo(p), a, b)
+        stan["w"] = p
+        odslon(segs[j], _tempo(p) if nowy else p, a, b, nowy)
 
-    if video:
+    sceny = [DOD.SCENY[n]() for n in dodatki]
+    o = (oprawa.OprawaPremium(tytul_oprawy(cel.parent.name), len(segs), oprawa.ZRODLA.get(cel.parent.parent.name))
+         if nowy else None)
+    ost = len(segs) - 1
+
+    if video and o is None:                               # stary styl (TikTok): klatki prosto z matplotlib
         writer = FFMpegWriter(fps=FPS, codec="libx264", bitrate=12000, extra_args=YUV_BT709)
         with writer.saving(fig, str(cel.with_suffix(".mp4")), dpi=100):
             for k in range(int(round(czas * FPS))):
                 update(k / FPS)
                 writer.grab_frame(facecolor=T.BG)
-            if dodatki:                                   # wygaszenie planszy przed sceną dodatkową
+            if sceny:                                     # wygaszenie planszy przed sceną dodatkową
                 zaslona = fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, fc=T.BG, lw=0,
                                                    zorder=100, alpha=0))
-                for k in range(int(round(SCIEMNIJ * FPS))):
-                    zaslona.set_alpha(min(1.0, (k + 1) / round(SCIEMNIJ * FPS)))
+                n = int(round(SCIEMNIJ * FPS))
+                for k in range(n):
+                    zaslona.set_alpha(min(1.0, (k + 1) / n))
                     writer.grab_frame(facecolor=T.BG)
-            for nazwa in dodatki:
-                sc, upd, dl = DOD.SCENY[nazwa]()
+                czas += n / FPS
+            for sc, upd, dl in sceny:
                 writer.fig = sc.fig
                 for k in range(int(round(dl * FPS))):
                     upd(k / FPS)
@@ -342,6 +366,26 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
                 plt.close(sc.fig)
                 czas += dl
             writer.fig = fig
+    elif video:                                           # oprawa: klatki składa numpy (oprawa.py)
+        with oprawa.Wideo(cel.with_suffix(".mp4"), FPS, 12000, YUV_BT709) as w:
+            for k in range(int(round(czas * FPS))):
+                update(k / FPS)
+                o.ustaw(k / FPS, stan["krok"], stan["w"])
+                w.zapisz(o.klatka(fig))
+            if sceny:                                     # wygaszenie planszy przed sceną dodatkową
+                n = int(round(SCIEMNIJ * FPS))
+                for k in range(n):
+                    o.ustaw(czas + k / FPS, ost, 1.0, alfa_tresci=1 - min(1.0, (k + 1) / n), numer=False)
+                    w.zapisz(o.klatka(fig))
+                czas += n / FPS
+            for sc, upd, dl in sceny:
+                for k in range(int(round(dl * FPS))):
+                    upd(k / FPS)
+                    o.ustaw(czas + k / FPS, ost, 1.0, numer=False)
+                    w.zapisz(o.klatka(sc.fig))
+                plt.close(sc.fig)
+                czas += dl
+    if video:
         print(f"  {cel.with_suffix('.mp4')}  ({czas:.0f} s)")
         # Stara nazwa sprzed 2026-11-26 bywa w timeline DaVinci: jeśli jest, nadpisujemy ją tą samą treścią.
         stary = cel.parent / "zasady_animacja.mp4"
@@ -350,7 +394,14 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
             print(f"  {stary}  (stara nazwa, nadpisana)")
     else:
         update(czas)
-        fig.savefig(cel.parent / "zasady_animacja.png", facecolor=T.BG)
+        for sc, _, _ in sceny:
+            plt.close(sc.fig)
+        if o is None:
+            fig.savefig(cel.parent / "zasady_animacja.png", facecolor=T.BG)
+        else:
+            o.ustaw(czas, ost, 1.0)
+            o.ustaw(czas + 1.0, ost, 1.0)
+            plt.imsave(cel.parent / "zasady_animacja.png", o.klatka(fig))
         print(f"  {cel.parent / 'zasady_animacja.png'}")
     plt.close(fig)
 
@@ -375,7 +426,9 @@ def main():
             continue
         print(folder.name)
         # Do 2026-11-26 MP4 nazywało się zasady_animacja.mp4 — nie kasujemy go (może być w montażu).
-        animuj(fig, segs, path.with_suffix(""), video, DODATKI.get(folder.name, ()))
+        # TikTok: film już zmontowany, więc jego animacje zostają w starym stylu (1:1 jak przed 2026-12-05)
+        nowy = folder.parent.name not in STARY_STYL
+        animuj(fig, segs, path.with_suffix(""), video, DODATKI.get(folder.name, ()), nowy)
 
 
 if __name__ == "__main__":

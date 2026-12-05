@@ -5,7 +5,11 @@ ibs_plansza.py), przechwytuje gotową figurę zamiast zapisu PNG i pokazuje ją 
   - jeden wykres na całą szerokość; kroki 1., 2., 3. dorysowują się na nim po kolei i zostają
     na ekranie (tytuły kroków u góry jak na planszy, opis bieżącego kroku pod nimi),
   - wykres odsłania się od lewej do prawej (świece pojawiają się po kolei, napisy, gdy kursor do nich dojdzie),
-  - krok 2. i 3. zaczyna odsłanianie od miejsca, w którym skończył poprzedni.
+  - krok 2. i 3. zaczyna odsłanianie od miejsca, w którym skończył poprzedni,
+  - świece i znaczniki rosną od środka i się rozjaśniają, napisy się rozjaśniają, tytuł kroku wjeżdża
+    przezroczystością, a cały kadr powoli się przybliża (ZOOM),
+  - dla strategii z DODATKI po kroku 3. plansza gaśnie i w tym samym MP4 lecą sceny z zasady_dodatki.py
+    (np. Second Entry: próg 50% przy TP 1:1 i ruchome schody psujące shorty).
 Każda zmiana planszy 1-2-3 przechodzi więc od razu do animacji.
 
 Użycie:
@@ -20,6 +24,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+from math import pi, sin
 from pathlib import Path
 
 ARGV = sys.argv[1:]
@@ -39,6 +44,9 @@ from matplotlib.text import Text  # noqa: E402
 import tiktok_plansze as T  # noqa: E402
 import reddit_plansze as R  # noqa: E402
 import ibs_plansza as I  # noqa: E402
+import zasady_dodatki as DOD  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Polygon  # noqa: E402
 
 FPS = 30
 # RGB → YUV wg BT.709 i oznaczenie pliku jako BT.709. Bez tego ffmpeg liczy BT.601,
@@ -50,6 +58,15 @@ MIN_KROK, MAX_KROK = 1.5, 5.5
 PAUZA = 2.2           # s stop-klatki po każdym kroku
 POJAW = 1.6           # jednostek osi x (≈ świec) na wjazd przezroczystości elementu z atrybutem pojaw_od
 X_L, X_W = 0.06, 0.88
+ROSNIE = 2.5          # jednostek osi x (≈ świec, ok. 0,3 s), przez które świeca/znacznik rośnie i się rozjaśnia
+NAPIS = 0.8           # jednostek osi x na rozjaśnienie napisu na wykresie
+ZOOM = 0.03           # powolny najazd kamery przez całą animację (3% bliżej na końcu)
+WEJSCIE_TYT = 0.35    # s rozjaśniania tytułu i opisu nowego kroku
+SCIEMNIJ = 0.45       # s wygaszenia planszy przed sceną dodatkową
+# Sceny dopinane na końcu animacji wybranych strategii (zasady_dodatki.py), po kroku 3.
+DODATKI = {
+    "SecondEntry": ("prog_50", "schody"),
+}
 
 
 # ============================================================
@@ -122,6 +139,7 @@ def przypisz(fig, segs):
         info.x0, info.w = info.seg.x0, T.W
         info.poz_t = [t.get_position() for t in info.texts]
         info.poz_a = [ax.get_position().bounds for ax in info.axes]
+        info.lim = {ax: (ax.get_xlim(), ax.get_ylim()) for ax in info.axes}
 
 
 def osie(info):
@@ -133,8 +151,26 @@ def _x(info, x):
     return X_L + (x - info.x0) / info.w * X_W
 
 
+def _lim(ax):
+    return getattr(ax, "lim0", None) or (ax.get_xlim(), ax.get_ylim())
+
+
 def _te_same_osie(a, b) -> bool:
-    return all(abs(u - v) < 1e-9 for u, v in zip(a.get_xlim() + a.get_ylim(), b.get_xlim() + b.get_ylim()))
+    (ax0, ay0), (bx0, by0) = _lim(a), _lim(b)
+    return all(abs(u - v) < 1e-9 for u, v in zip(ax0 + ay0, bx0 + by0))
+
+
+def najazd(segs, z):
+    """Powolny najazd: osie ceny/wskaźnika wszystkich kroków przybliżone o z wokół środka (te same dla
+    wszystkich, więc nakładające się kroki dalej się pokrywają)."""
+    for info in segs:
+        for ax in osie(info):
+            if not hasattr(ax, "lim0"):
+                ax.lim0 = (ax.get_xlim(), ax.get_ylim())
+            (x0, x1), (y0, y1) = ax.lim0
+            cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 / z, (y1 - y0) / 2 / z
+            ax.set_xlim(cx - hx, cx + hx)
+            ax.set_ylim(cy - hy, cy + hy)
 
 
 def pokaz_krok(fig, segs, j):
@@ -172,20 +208,66 @@ def pokaz_krok(fig, segs, j):
                     t.set_alpha(0.0 if t.get_text() in biezace else 1.0)
 
 
+def _punkt(art):
+    """x środka elementu, jeśli to „punkt” na osi x (knot, korpus świecy, znacznik, trójkąt), inaczej None."""
+    if isinstance(art, Line2D):
+        xs = art.get_xdata(orig=True)
+        if len(xs) and max(xs) - min(xs) < 1e-9:
+            return float(xs[0])
+    elif isinstance(art, Rectangle) and art.get_width() <= 1.0:
+        return art.get_x() + art.get_width() / 2
+    elif isinstance(art, Polygon):
+        xy = art.get_xy()
+        if xy[:, 0].max() - xy[:, 0].min() <= 1.2:
+            return float(xy[:, 0].mean())
+    return None
+
+
+def _rosnij(art, f):
+    """Świeca rośnie od środka, znacznik się powiększa, wszystko się rozjaśnia (f 0–1)."""
+    if not hasattr(art, "alfa0"):
+        art.alfa0 = art.get_alpha() if art.get_alpha() is not None else 1.0
+        if isinstance(art, Line2D):
+            art.dane0 = (list(art.get_xdata(orig=True)), list(art.get_ydata(orig=True)), art.get_markersize())
+        elif isinstance(art, Rectangle):
+            art.dane0 = (art.get_y(), art.get_height())
+    e = f * f * (3 - 2 * f)
+    art.set_visible(f > 0)
+    art.set_alpha(art.alfa0 * min(1.0, f * 1.6))
+    if isinstance(art, Line2D):
+        xs, ys, ms = art.dane0
+        if len(ys) == 2:
+            c, h = (ys[0] + ys[1]) / 2, (ys[1] - ys[0]) / 2 * e
+            art.set_data(xs, [c - h, c + h])
+        else:
+            art.set_markersize(ms * (0.4 + 0.6 * e + 0.25 * sin(pi * f)))
+    elif isinstance(art, Rectangle):
+        y, h = art.dane0
+        art.set_y(y + h / 2 * (1 - e))
+        art.set_height(h * e)
+
+
 def odslon(info, p, a, b):
     """Postęp p (0–1): na osiach ceny/wskaźnika odsłonięte x ≤ a + (b − a)·p, na innych osiach
-    segmentu (np. własne rysunki) ten sam ułamek ich szerokości. Reszta ukryta."""
+    segmentu (np. własne rysunki) ten sam ułamek ich szerokości. Reszta ukryta.
+    Świece i znaczniki nie wyjeżdżają spod kurtyny, tylko rosną od środka i się rozjaśniają,
+    napisy się rozjaśniają."""
     for ax in info.axes:
-        x0, x1 = ax.get_xlim()
-        x = a + (b - a) * p if ax in osie(info) else x0 + (x1 - x0) * p
-        y0, y1 = ax.get_ylim()
+        x0, x1 = _lim(ax)[0]
+        na_osi = ax in osie(info)
+        x = a + (b - a) * p if na_osi else x0 + (x1 - x0) * p
+        y0, y1 = _lim(ax)[1]
         clip = Rectangle((x0 - 1, y0 - (y1 - y0)), x - x0 + 1, 3 * (y1 - y0), transform=ax.transData)
         for art in ax.get_children():
             if art in (ax.patch, ax.xaxis, ax.yaxis) or art in ax.spines.values():
                 continue
             if isinstance(art, Text):
                 if art.get_transform() == ax.transData and art.get_text():
-                    art.set_visible(art.get_position()[0] <= x + 0.3)
+                    if not hasattr(art, "alfa_t"):
+                        art.alfa_t = art.get_alpha() if art.get_alpha() is not None else 1.0
+                    f = min(1.0, max(0.0, (x + 0.3 - art.get_position()[0]) / NAPIS + 0.15))
+                    art.set_visible(f > 0)
+                    art.set_alpha(art.alfa_t * f * f * (3 - 2 * f))
                 continue
             if isinstance(art, Rectangle) and art.get_zorder() <= 1 and art.get_x() <= x0 + 0.5:
                 continue                                  # tło panelu wskaźnika: widoczne od razu w całości
@@ -194,13 +276,21 @@ def odslon(info, p, a, b):
                     art.alfa0 = art.get_alpha() if art.get_alpha() is not None else 1.0
                 f = min(1.0, max(0.0, (x - art.pojaw_od) / POJAW))
                 art.set_alpha(art.alfa0 * f * f * (3 - 2 * f))
+            elif na_osi and (xc := _punkt(art)) is not None:
+                _rosnij(art, min(1.0, max(0.0, (x - xc + 0.5) / ROSNIE)))
+                continue
             try:
                 art.set_clip_path(clip)
             except (AttributeError, TypeError):
                 pass
 
 
-def animuj(fig, segs, cel: Path, video: bool):
+def _tempo(p: float) -> float:
+    """Odsłanianie prawie w stałym tempie, z lekkim rozpędzeniem i hamowaniem."""
+    return 0.7 * p + 0.3 * p * p * (3 - 2 * p)
+
+
+def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
     przypisz(fig, segs)
     # plan: (krok, start x, koniec x, czas)
     plan, start = [], None
@@ -224,8 +314,12 @@ def animuj(fig, segs, cel: Path, video: bool):
         if stan["krok"] != j:
             pokaz_krok(fig, segs, j)
             stan["krok"] = j
+        wej = min(1.0, (t - t_start) / WEJSCIE_TYT)
+        for tx in segs[j].texts[:2]:
+            tx.set_alpha(wej * wej * (3 - 2 * wej))
+        najazd(segs, 1 + ZOOM * min(1.0, t / czas))
         p = min(1.0, (t - t_start) / d)
-        odslon(segs[j], p, a, b)
+        odslon(segs[j], _tempo(p), a, b)
 
     if video:
         writer = FFMpegWriter(fps=FPS, codec="libx264", bitrate=12000, extra_args=YUV_BT709)
@@ -233,6 +327,21 @@ def animuj(fig, segs, cel: Path, video: bool):
             for k in range(int(round(czas * FPS))):
                 update(k / FPS)
                 writer.grab_frame(facecolor=T.BG)
+            if dodatki:                                   # wygaszenie planszy przed sceną dodatkową
+                zaslona = fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, fc=T.BG, lw=0,
+                                                   zorder=100, alpha=0))
+                for k in range(int(round(SCIEMNIJ * FPS))):
+                    zaslona.set_alpha(min(1.0, (k + 1) / round(SCIEMNIJ * FPS)))
+                    writer.grab_frame(facecolor=T.BG)
+            for nazwa in dodatki:
+                sc, upd, dl = DOD.SCENY[nazwa]()
+                writer.fig = sc.fig
+                for k in range(int(round(dl * FPS))):
+                    upd(k / FPS)
+                    writer.grab_frame(facecolor=T.BG)
+                plt.close(sc.fig)
+                czas += dl
+            writer.fig = fig
         print(f"  {cel.with_suffix('.mp4')}  ({czas:.0f} s)")
         # Stara nazwa sprzed 2026-11-26 bywa w timeline DaVinci: jeśli jest, nadpisujemy ją tą samą treścią.
         stary = cel.parent / "zasady_animacja.mp4"
@@ -266,7 +375,7 @@ def main():
             continue
         print(folder.name)
         # Do 2026-11-26 MP4 nazywało się zasady_animacja.mp4 — nie kasujemy go (może być w montażu).
-        animuj(fig, segs, path.with_suffix(""), video)
+        animuj(fig, segs, path.with_suffix(""), video, DODATKI.get(folder.name, ()))
 
 
 if __name__ == "__main__":

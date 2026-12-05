@@ -10,7 +10,7 @@ Elementy (każdy można wyłączyć w ELEMENTY):
   linijki     podziałka po bokach karty (jak oś wykresu)
   numer       duży konturowy numer kroku (01, 02, 03) w prawym dolnym rogu karty
   kropka      pulsująca zielona kropka za nazwą strategii
-  logo        dwie małe świece przed znakiem kanału w stopce
+  logo        logo kanału (logo/logo_backtest_internetu.png, bez motta) w lewym dolnym rogu
   zrodlo      źródło strategii w prawym dolnym rogu (REDDIT, STRATEGIE OD AI…)
 
 Klatki składa numpy (tło liczone raz, ruchome elementy jako gotowe obrazki), a nie matplotlib,
@@ -21,13 +21,14 @@ from __future__ import annotations
 
 import subprocess
 from math import pi, sin
+from pathlib import Path
 
 import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
 from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.patches import Circle, FancyBboxPatch, Rectangle
+from matplotlib.patches import Circle, FancyBboxPatch
 
 import tiktok_plansze as T
 
@@ -38,12 +39,22 @@ ELEMENTY = {"ramka": True, "narozniki": True, "linijki": True, "numer": True, "k
             "zrodlo": True}
 ZRODLA = {"Reddit": "REDDIT", "AI": "STRATEGIE OD AI", "Ksiazki": "Z KSIĄŻKI", "YouTube": "YOUTUBE",
           "TradingView": "TRADINGVIEW", "TradingViewPorownawcze": "TRADINGVIEW"}
+LOGO = Path(__file__).with_name("logo") / "logo_backtest_internetu.png"   # logo Kamila, bez motta
+LOGO_H = 32                           # wysokość logo w stopce (px)
 POLYSK_CO, POLYSK_CZAS = 9.0, 1.8     # s między przebiegami połysku po ramce, s jednego okrążenia
 
 
 def _rgb(h):
     h = h.lstrip("#")
     return np.array([int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)], dtype=np.float32)
+
+
+def _logo(h: int):
+    """Logo kanału przeskalowane do wysokości h px: (obraz RGBA 0–1, szerokość w px)."""
+    from PIL import Image
+    im = Image.open(LOGO).convert("RGBA")
+    w = round(im.width * h / im.height)
+    return np.asarray(im.resize((w, h), Image.LANCZOS), dtype=np.float32) / 255, w
 
 
 def _gladko(u):
@@ -122,7 +133,7 @@ def _duszek(rysuj):
 
 class OprawaPremium:
     """Kadr 1920×1080: tło (gradient granat → grafit, poświaty, siatka kropek, ziarno), szklana karta
-    z cieniem, nagłówek (znacznik, nazwa strategii, kropka, „KROK x Z n” z paskami), stopka (logo, znak
+    z cieniem, nagłówek (znacznik, nazwa strategii, kropka, „KROK x Z n” z paskami), stopka (logo
     kanału, źródło). Treść 1632×918 px w karcie."""
 
     DPI = 85                                   # 19,2×10,8 cala × 85 = 1632×918 px
@@ -131,13 +142,15 @@ class OprawaPremium:
     def __init__(self, tytul: str, kroki: int = 3, zrodlo: str | None = None, etykieta: str = "ZASADY"):
         self.kroki = kroki
         x0 = (PW - self.W_) // 2
-        y0 = 66
+        y0 = 72                                # dół: miejsce na logo pod narożnikami
         x1, y1 = x0 + self.W_, y0 + self.H_
         m, R = 16, 26                          # margines karty wokół treści, promień rogów
         self.x0, self.y0, self.x1, self.y1 = x0, y0, x1, y1
         bx0, by0, bx1, by1 = x0 - m, y0 - m, x1 + m, y1 + m     # krawędź karty
         self.yh = yh = (by1 + PH) / 2 + 2                         # środek nagłówka
-        ys = by0 / 2 + 1                                          # środek stopki
+        ly1 = by0 - 15                                            # logo pod ramieniem narożnika (by0 - 12)
+        ly0 = ly1 - LOGO_H
+        ys = (ly0 + ly1) / 2                                      # środek stopki
 
         # ---------- tło i wszystko, co stałe ----------
         fig, ax = _plotno(BG)
@@ -184,18 +197,15 @@ class OprawaPremium:
             ax.add_patch(FancyBboxPatch((self.sx + k * (self.sw + self.sg), yh - 3), self.sw, 6,
                                         boxstyle="round,pad=0,rounding_size=3", fc=(1, 1, 1, 0.10), ec="none",
                                         zorder=6))
-        # stopka: logo (dwie świece), znak kanału, źródło
-        if ELEMENTY["logo"]:
-            for dx, col, (lo, hi), (b0, b1) in [(3, GREEN, (-9, 9), (-3, 6)), (14, RED, (-8, 6), (-6, 2))]:
-                ax.plot([bx0 + dx] * 2, [ys + lo, ys + hi], color=col, lw=1.6, zorder=6, solid_capstyle="butt")
-                ax.add_patch(Rectangle((bx0 + dx - 3.5, ys + b0), 7, b1 - b0, fc=col, ec="none", zorder=7))
-            xt = bx0 + 28
+        # stopka: logo kanału (bez motta), źródło
+        if ELEMENTY["logo"] and LOGO.exists():
+            logo, szer = _logo(LOGO_H)
+            ax.imshow(logo, extent=(bx0, bx0 + szer, ly0, ly0 + LOGO_H), interpolation="none", zorder=6)
         else:
             ax.add_patch(FancyBboxPatch((bx0, ys - 7), 14, 14, boxstyle="round,pad=0,rounding_size=3", fc=GREEN,
                                         ec="none", zorder=6))
-            xt = bx0 + 24
-        ax.text(xt, ys, MARKA, fontsize=16, color=(0.95, 0.95, 0.95, 0.85), fontfamily=T.TITLE_FONT, va="center",
-                zorder=6)
+            ax.text(bx0 + 24, ys, MARKA, fontsize=16, color=(0.95, 0.95, 0.95, 0.85), fontfamily=T.TITLE_FONT,
+                    va="center", zorder=6)
         if ELEMENTY["zrodlo"] and zrodlo:
             ax.text(bx1, ys, zrodlo, fontsize=13, color=GREY, fontfamily="Inter", fontweight="semibold",
                     ha="right", va="center", zorder=6)
@@ -352,7 +362,6 @@ class Wideo:
 
 if __name__ == "__main__":
     import sys
-    from pathlib import Path
     sys.argv = sys.argv[:1]
     import zasady_animacja as Z
     out = Path("/tmp/oprawa")

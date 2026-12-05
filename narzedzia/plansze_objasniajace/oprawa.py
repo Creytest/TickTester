@@ -12,6 +12,8 @@ Elementy (każdy można wyłączyć w ELEMENTY):
   kropka      pulsująca zielona kropka za nazwą strategii
   logo        logo kanału (logo/logo_backtest_internetu.png, bez motta) w lewym dolnym rogu
   zrodlo      źródło strategii w prawym dolnym rogu (REDDIT, STRATEGIE OD AI…)
+  kroki       „KROK x Z n” i paski kroków w nagłówku; pasek bieżącego kroku zapala się od razu cały
+              (LADOWANIE_PASKA = False), bo przy cięciu pod lektora ładujący się pasek zdradzałby cięcia
 
 Klatki składa numpy (tło liczone raz, ruchome elementy jako gotowe obrazki), a nie matplotlib,
 bo zapis całego kadru 1080p przez matplotlib trwał ~0,3 s na klatkę. Zapis MP4: klasa Wideo (ffmpeg).
@@ -36,7 +38,10 @@ BG, FG, GREEN, RED, GREY = T.BG, T.FG, T.GREEN, T.RED, T.GREY
 PW, PH = 1920, 1080
 MARKA = "BACKTEST INTERNETU"
 ELEMENTY = {"ramka": True, "narozniki": True, "linijki": True, "numer": True, "kropka": True, "logo": True,
-            "zrodlo": True}
+            "zrodlo": True,
+            "kroki": True}
+# Kamil 05.12: tnie animacje pod voiceover, więc pasek kroku nie może się „ładować” — zapala się od razu cały
+LADOWANIE_PASKA = False
 ZRODLA = {"Reddit": "REDDIT", "AI": "STRATEGIE OD AI", "Ksiazki": "Z KSIĄŻKI", "YouTube": "YOUTUBE",
           "TradingView": "TRADINGVIEW", "TradingViewPorownawcze": "TRADINGVIEW"}
 LOGO = Path(__file__).with_name("logo") / "logo_backtest_internetu.png"   # logo Kamila, bez motta
@@ -193,7 +198,7 @@ class OprawaPremium:
         self.x_kropki = tyt.get_window_extent().x1 + 20
         self.sw, self.sg = 54, 10
         self.sx = bx1 - kroki * self.sw - (kroki - 1) * self.sg
-        for k in range(kroki):
+        for k in range(kroki if ELEMENTY["kroki"] else 0):
             ax.add_patch(FancyBboxPatch((self.sx + k * (self.sw + self.sg), yh - 3), self.sw, 6,
                                         boxstyle="round,pad=0,rounding_size=3", fc=(1, 1, 1, 0.10), ec="none",
                                         zorder=6))
@@ -324,11 +329,12 @@ class OprawaPremium:
             reg *= 1 - A
             reg += b[..., :3].astype(np.float32) * (A / 255)
         # nagłówek: paski kroków, licznik, kropka
-        for i in range(self.kroki):
-            f = 1.0 if i < self.krok else (self.w_kroku if i == self.krok else 0.0)
+        for i in range(self.kroki if ELEMENTY["kroki"] else 0):
+            f = 1.0 if i < self.krok else ((self.w_kroku if LADOWANIE_PASKA else 1.0) if i == self.krok else 0.0)
             if f > 0.01:
                 self.pasek.nałóż(img, dx=i * (self.sw + self.sg), szer=self.sw * f + 0.5)
-        self.krok_txt[min(self.krok, self.kroki - 1)].nałóż(img)
+        if ELEMENTY["kroki"]:
+            self.krok_txt[min(self.krok, self.kroki - 1)].nałóż(img)
         if ELEMENTY["kropka"]:
             self.kropka.nałóż(img, 0.45 + 0.55 * (0.5 + 0.5 * sin(2 * pi * t / 1.6)))
         if ELEMENTY["narozniki"]:

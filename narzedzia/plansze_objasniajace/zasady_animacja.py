@@ -63,6 +63,7 @@ NAPIS = 0.8           # jednostek osi x na rozjaśnienie napisu na wykresie
 ZOOM = 0.03           # powolny najazd kamery przez całą animację (3% bliżej na końcu)
 WEJSCIE_TYT = 0.35    # s rozjaśniania tytułu i opisu nowego kroku
 SCIEMNIJ = 0.45       # s wygaszenia planszy przed sceną dodatkową
+STARY_STYL = {"TikTok"}   # odcinki (foldery w nagrania/) bez nowego wyglądu: film zmontowany, MP4 bez zmian
 # Sceny dopinane na końcu animacji wybranych strategii (zasady_dodatki.py), po kroku 3.
 DODATKI = {
     "SecondEntry": ("prog_50", "schody"),
@@ -247,7 +248,7 @@ def _rosnij(art, f):
         art.set_height(h * e)
 
 
-def odslon(info, p, a, b):
+def odslon(info, p, a, b, nowy=True):
     """Postęp p (0–1): na osiach ceny/wskaźnika odsłonięte x ≤ a + (b − a)·p, na innych osiach
     segmentu (np. własne rysunki) ten sam ułamek ich szerokości. Reszta ukryta.
     Świece i znaczniki nie wyjeżdżają spod kurtyny, tylko rosną od środka i się rozjaśniają,
@@ -265,6 +266,9 @@ def odslon(info, p, a, b):
                 if art.get_transform() == ax.transData and art.get_text():
                     if not hasattr(art, "alfa_t"):
                         art.alfa_t = art.get_alpha() if art.get_alpha() is not None else 1.0
+                    if not nowy:                          # styl sprzed 2026-12-05 (TikTok)
+                        art.set_visible(art.get_position()[0] <= x + 0.3)
+                        continue
                     f = min(1.0, max(0.0, (x + 0.3 - art.get_position()[0]) / NAPIS + 0.15))
                     art.set_visible(f > 0)
                     art.set_alpha(art.alfa_t * f * f * (3 - 2 * f))
@@ -276,7 +280,7 @@ def odslon(info, p, a, b):
                     art.alfa0 = art.get_alpha() if art.get_alpha() is not None else 1.0
                 f = min(1.0, max(0.0, (x - art.pojaw_od) / POJAW))
                 art.set_alpha(art.alfa0 * f * f * (3 - 2 * f))
-            elif na_osi and (xc := _punkt(art)) is not None:
+            elif nowy and na_osi and (xc := _punkt(art)) is not None:
                 _rosnij(art, min(1.0, max(0.0, (x - xc + 0.5) / ROSNIE)))
                 continue
             try:
@@ -290,7 +294,7 @@ def _tempo(p: float) -> float:
     return 0.7 * p + 0.3 * p * p * (3 - 2 * p)
 
 
-def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
+def animuj(fig, segs, cel: Path, video: bool, dodatki=(), nowy=True):
     przypisz(fig, segs)
     # plan: (krok, start x, koniec x, czas)
     plan, start = [], None
@@ -314,12 +318,13 @@ def animuj(fig, segs, cel: Path, video: bool, dodatki=()):
         if stan["krok"] != j:
             pokaz_krok(fig, segs, j)
             stan["krok"] = j
-        wej = min(1.0, (t - t_start) / WEJSCIE_TYT)
+        wej = min(1.0, (t - t_start) / WEJSCIE_TYT) if nowy else 1.0
         for tx in segs[j].texts[:2]:
             tx.set_alpha(wej * wej * (3 - 2 * wej))
-        najazd(segs, 1 + ZOOM * min(1.0, t / czas))
+        if nowy:
+            najazd(segs, 1 + ZOOM * min(1.0, t / czas))
         p = min(1.0, (t - t_start) / d)
-        odslon(segs[j], _tempo(p), a, b)
+        odslon(segs[j], _tempo(p) if nowy else p, a, b, nowy)
 
     if video:
         writer = FFMpegWriter(fps=FPS, codec="libx264", bitrate=12000, extra_args=YUV_BT709)
@@ -375,7 +380,9 @@ def main():
             continue
         print(folder.name)
         # Do 2026-11-26 MP4 nazywało się zasady_animacja.mp4 — nie kasujemy go (może być w montażu).
-        animuj(fig, segs, path.with_suffix(""), video, DODATKI.get(folder.name, ()))
+        # TikTok: film już zmontowany, więc jego animacje zostają w starym stylu (1:1 jak przed 2026-12-05)
+        nowy = folder.parent.name not in STARY_STYL
+        animuj(fig, segs, path.with_suffix(""), video, DODATKI.get(folder.name, ()), nowy)
 
 
 if __name__ == "__main__":

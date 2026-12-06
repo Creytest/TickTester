@@ -1911,6 +1911,69 @@ def _tablica(runda: int):
     return scena
 
 
+BIT = 60 / 115                    # jedno uderzenie przy 115 BPM (muzyka z Artlist pod „wszystkie aktywa”)
+
+
+def tys(n: int) -> str:
+    """46000 → „46 000” (spacja co trzy cyfry, jak w polskim zapisie)."""
+    return f"{int(n):,}".replace(",", " ")
+
+
+def a_licznik(D):
+    """Wejście w szeroki test, pod drop: 46 rynków × 1000 wykresów z monety, lata, licznik do 46 000."""
+    sz = D.sz()
+    rynki = rynki_badania(sz)
+    n = len(rynki)
+    if n == 0:
+        raise Brak("w summary.csv z --szeroki nie ma pojedynczych rynków")
+    n_sim = ets.N_SIM_SZEROKI
+    od = rok_od(sz)
+    konce = pd.to_datetime(rynki["koniec"], errors="coerce").dropna()
+    do = str(konce.max().year) if len(konce) else ""
+    trendy = int(wiersz(sz, POOLED)["zdarzenia"])
+
+    sc = Scena(dane=True)
+    slowo = count_text(n, "rynek", "rynki", "rynków").split(" ", 1)[1]
+    kol = [(3.2, str(n), slowo), (8.0, tys(n_sim), "wykresów z monety na każdym"),
+           (12.9, f"{od}–{do}" if od and do else "", "lata danych")]
+    t_kol = [0.5 + 2 * BIT * k for k in range(3)]          # pierwsze uderzenie = drop
+    duze, male = [], []
+    for (x, s, opis) in kol:
+        duze.append(sc.tekst(x, 6.35, s, 104, FG, alpha=0))
+        male.append(sc.tekst(x, 5.05, opis, 28, GREY, "Inter", alpha=0))
+    razy = sc.tekst(5.6, 6.35, "×", 60, DIM, "Inter", alpha=0)
+    kreska, = sc.ax.plot([2.0, W - 2.0], [4.25, 4.25], color=DIM, lw=2.5, alpha=0)
+    t_licz = t_kol[-1] + 2 * BIT
+    t_stop = t_licz + 4 * BIT
+    suma = n * n_sim
+    licznik = sc.tekst(W / 2, 2.55, "0", 170, GREEN, alpha=0)
+    pod = sc.tekst(W / 2, 1.3, "wykresów z monety", 34, GREY, "Inter", alpha=0)
+    t_opis = t_stop + 2 * BIT
+    opis = sc.tekst(W / 2, 0.6, f"na każdym ta sama reguła z książki · {tys(trendy)} trendów na prawdziwych "
+                    f"rynkach", 22, GREY, "Inter", alpha=0)
+
+    def uderz(txt, t, t0, size):
+        u = lin(t, t0, t0 + 0.22)
+        txt.set_alpha(u)
+        txt.set_fontsize(size * (1 + 0.5 * (1 - u) ** 2))
+
+    def update(t):
+        for d, m, t0 in zip(duze, male, t_kol):
+            uderz(d, t, t0, 104)
+            m.set_alpha(gladko(t, t0 + 0.15, t0 + 0.5))
+        razy.set_alpha(gladko(t, t_kol[1], t_kol[1] + 0.2))
+        kreska.set_alpha(gladko(t, t_licz - BIT, t_licz))
+        u = lin(t, t_licz, t_stop)
+        licznik.set_alpha(gladko(t, t_licz, t_licz + 0.15))
+        licznik.set_text(tys(round(suma * (1 - (1 - u) ** 3))))
+        puls = lin(t, t_stop, t_stop + 0.35)
+        licznik.set_fontsize(170 * (1 + 0.08 * np.sin(np.pi * puls)))
+        pod.set_alpha(gladko(t, t_licz + 0.2, t_licz + 0.6))
+        opis.set_alpha(gladko(t, t_opis, t_opis + 0.5))
+
+    return sc, update, t_opis + 3.0
+
+
 def a_runda1_rynki(D):
     df = D.s5()
     rynki = [(ZLOTO_5, "ZŁOTO"), ("Bitcoin", "BITCOIN"), ("EURUSD", "EUR/USD")]
@@ -2428,6 +2491,9 @@ SCENY = [
          "świecę, reszka ją odwraca (ilustracja)"),
     Anim("3_06_us500_monety", a_us500_monety, "3. „Zostają schody, znika tylko pamięć…”: S&P 500 na schodach, potem "
          "moneta 1, 2, 3 i średnia z 60 monet", "świece S&P 500 (yahoo:^GSPC, jak w badaniu --szeroki)"),
+    Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
+         "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
+         "summary.csv z --szeroki"),
     Anim("4_01_tablica_start", _tablica(0), "4. „Cztery rundy…”: pusta tablica TREND 0 : 0 MONETA"),
     Anim("4_02_runda1_rynki", a_runda1_rynki, "4. Runda 1: złoto, Bitcoin, EUR/USD na tle pasa monety",
          "summary.csv (5 rynków), świece dzienne"),

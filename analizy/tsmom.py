@@ -27,7 +27,8 @@ Uruchomienie (po event_study_trend.py --szeroki pliki z Yahoo są już na dysku)
     python analizy/tsmom.py --sztuczne      # test bez danych
 Wyniki: nagrania/Trend/wyniki_tsmom/ (tsmom_podsumowanie.csv, tsmom_rynki.csv, tsmom_kapital.png,
 tsmom_kapital.csv: te same linie miesiąc po miesiącu, do animacji w trend_animacje.py,
-tsmom_dwie_kontrole.png: wynik na tle obu kontroli, tsmom_grupy.png: grupy rynków na tle monety).
+tsmom_dwie_kontrole.png: wynik na tle obu kontroli, tsmom_grupy.png: grupy rynków na tle monety,
+tsmom_okresy.csv: reguła, zawsze long i kontrola monetą osobno do 2009 (koniec próby w artykule) i od 2010).
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ MIN_MIESIECY = 24
 KALENDARZ_OD = np.datetime64("1900-01-01")
 KALENDARZ_DNI = 50_000          # do 2036 roku
 OUT = ets.OUTPUT_DIR.parent / "wyniki_tsmom"
+OKRES_PODZIAL = "2009-12"   # koniec próby w artykule z 2012 r.; tsmom_okresy.csv: do tego miesiąca i po nim
 
 
 # ============================================================
@@ -188,7 +190,7 @@ def main():
 
     rows = []
 
-    def wiersz(nazwa, kontrola, real: pd.Series, sims: pd.DataFrame | None):
+    def wiersz(nazwa, kontrola, real: pd.Series, sims: pd.DataFrame | None, cel: list | None = None):
         st = statystyki(real)
         row = {"portfel": nazwa, "porownanie": kontrola, **st,
                "miesiace_na_plusie_pct": round((real.dropna() > 0).mean() * 100, 1)}
@@ -202,7 +204,7 @@ def main():
                         "kontrola_zwrot_pas_dol_pct": round(np.percentile(sh, 2.5) * vol, 2),
                         "kontrola_zwrot_pas_gora_pct": round(np.percentile(sh, 97.5) * vol, 2),
                         "p": round((np.sum(sh >= st["sharpe"]) + 1) / (len(sh) + 1), 4)})
-        rows.append(row)
+        (rows if cel is None else cel).append(row)
 
     ts_p = portfel("TSMOM")[0]
     wiersz("Wszystkie rynki", "TSMOM (reguła z artykułu)", ts_p, None)
@@ -217,6 +219,17 @@ def main():
     summary.to_csv(out / "tsmom_podsumowanie.csv", index=False)
     pd.DataFrame(rynki_rows).to_csv(out / "tsmom_rynki.csv", index=False)
     lg_p, coin_p = portfel("Zawsze long")[0], portfel("Wykresy z monety")
+    # Podział na okresy: badanie Moskowitza, Ooi, Pedersena kończy się w 2009, później hossa.
+    # Osobny plik, żeby tsmom_podsumowanie.csv (czytany przez animacje) się nie zmienił.
+    okresy_rows = []
+    for od, do in [(None, OKRES_PODZIAL), (str(pd.Period(OKRES_PODZIAL, freq="M") + 1), None)]:
+        cz = ts_p.loc[od:do].dropna()
+        nazwa = f"{cz.index[0].year}–{cz.index[-1].year}"
+        wiersz(nazwa, "TSMOM (reguła z artykułu)", cz, None, okresy_rows)
+        wiersz(nazwa, "Zawsze long (sam dryf)", lg_p.loc[od:do], None, okresy_rows)
+        wiersz(nazwa, "TSMOM vs wykresy z monety", cz, coin_p.loc[od:do], okresy_rows)
+    okresy = pd.DataFrame(okresy_rows)
+    okresy.to_csv(out / "tsmom_okresy.csv", index=False)
     wykres(ts_p, lg_p, coin_p, out / "tsmom_kapital.png", len(grupa_of))
     zapisz_kapital(ts_p, lg_p, coin_p, out / "tsmom_kapital.csv")
     wykresy_sharpe(summary, grupa_of, out)
@@ -224,6 +237,8 @@ def main():
     print()
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         print(summary.to_string(index=False))
+        print("\nOkresy (tsmom_okresy.csv):")
+        print(okresy.to_string(index=False))
     print(f"\nWyniki: {out}")
 
 

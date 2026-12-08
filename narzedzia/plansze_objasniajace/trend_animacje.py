@@ -18,7 +18,8 @@ Animacje do nakładania na inne ujęcie (oznaczone „alfa” w --lista) mają t
 Skąd liczby (bez pliku animacja jest pomijana z komunikatem POMINIĘTO):
     nagrania/Trend/wyniki_event_study/summary.csv           python analizy/event_study_trend.py
     nagrania/Trend/wyniki_event_study_szeroki/summary.csv   python analizy/event_study_trend.py --szeroki
-    nagrania/Trend/wyniki_tsmom/tsmom_*.csv                 python analizy/tsmom.py (po 29.11, z tsmom_kapital.csv)
+    nagrania/Trend/wyniki_tsmom/tsmom_*.csv                 python analizy/tsmom.py (po 29.11, z tsmom_kapital.csv;
+                                                            tsmom_okresy.csv od 8.12)
     nagrania/Trend/moneta/okres.json, rzuty.txt             moneta_wykres.py losuj, rzuty na kamerę, moneta_wykres.py rzuty OORR…
 Animacje oznaczone „ilustracja” nie pokazują wyników badań (schody to symulacja, reguły na wymyślonych wykresach).
 Wideo wymaga ffmpeg: w PATH albo `pip install imageio-ffmpeg`.
@@ -522,6 +523,10 @@ class Dane:
             return df.set_index(pd.PeriodIndex(df.pop("miesiac"), freq="M"))
         return self._raz("kap", lambda: _sztuczne_kap() if self.sztuczne else wczytaj())
 
+    def okresy(self) -> pd.DataFrame:
+        return self._raz("okresy", lambda: _sztuczne_okresy() if self.sztuczne else
+                         _czytaj(TSMOM_DIR / "tsmom_okresy.csv", "python analizy/tsmom.py (ten plik zapisuje od 8.12)"))
+
     def n_ts(self) -> int | None:
         """Liczba rynków w regule z badań (tsmom_rynki.csv), a bez niej z badania --szeroki."""
         if self.sztuczne:
@@ -647,6 +652,17 @@ def _sztuczne_ts() -> pd.DataFrame:
         dict(base, porownanie=TS_MONETA, kontrola_zwrot_przy_tym_ryzyku_pct=7.1, kontrola_zwrot_pas_dol_pct=2.6,
              kontrola_zwrot_pas_gora_pct=11.9, p=0.21),
     ])
+
+
+def _sztuczne_okresy() -> pd.DataFrame:
+    rows = []
+    for okres, r, lg, m, lo, hi in [("1991–2009", 16.0, 22.0, 8.0, -3.0, 19.0), ("2010–2025", 3.0, 9.0, 5.0, -2.0, 12.0)]:
+        rows += [{"portfel": okres, "porownanie": TS_REGULA, "zwrot_roczny_pct": r},
+                 {"portfel": okres, "porownanie": TS_LONG, "zwrot_roczny_pct": lg},
+                 {"portfel": okres, "porownanie": "TSMOM vs wykresy z monety", "zwrot_roczny_pct": r,
+                  "kontrola_zwrot_przy_tym_ryzyku_pct": m, "kontrola_zwrot_pas_dol_pct": lo,
+                  "kontrola_zwrot_pas_gora_pct": hi}]
+    return pd.DataFrame(rows)
 
 
 def _sztuczne_kap() -> pd.DataFrame:
@@ -2332,6 +2348,85 @@ def a_kapital_long(D):
     return sc, update, 9.5
 
 
+def a_okresy(D):
+    """Reguła z badań, zawsze long i pas monety osobno do 2009 i od 2010 (tsmom_okresy.csv)."""
+    df = D.okresy()
+    grupy = list(dict.fromkeys(df["portfel"]))
+    if len(grupy) != 2:
+        raise Brak("tsmom_okresy.csv: oczekiwane dwa okresy")
+    dane = []
+    for g in grupy:
+        s = df[df["portfel"] == g].set_index("porownanie")
+        try:
+            k = s.loc["TSMOM vs wykresy z monety"]
+            dane.append(dict(okres=g, regula=float(s.loc[TS_REGULA, "zwrot_roczny_pct"]),
+                             long=float(s.loc[TS_LONG, "zwrot_roczny_pct"]),
+                             mon=float(k["kontrola_zwrot_przy_tym_ryzyku_pct"]),
+                             dol=float(k["kontrola_zwrot_pas_dol_pct"]), gora=float(k["kontrola_zwrot_pas_gora_pct"])))
+        except KeyError as e:
+            raise Brak(f"tsmom_okresy.csv: brak wiersza {e}")
+    wszystkie = [v for d in dane for v in (d["regula"], d["long"], d["dol"], d["gora"], 0.0)]
+    lo, hi = min(wszystkie) - 1.5, max(wszystkie) + 3.5
+    Y0, Y1 = 1.55, 6.9
+    fy = lambda v: Y0 + (Y1 - Y0) * (v - lo) / (hi - lo)  # noqa: E731
+    sc = Scena(dane=True)
+    ax = sc.ax
+    sc.tekst(W / 2, 8.25, "MOMENTUM 12 MIESIĘCY: PRZED I PO 2009", 46)
+    ax.plot([0.8, 15.2], [fy(0)] * 2, color=DIM, lw=2.5, zorder=1)
+    sc.tekst(0.7, fy(0), "0%", 18, GREY, "Inter", ha="right")
+    BAR = 1.2
+    elems = []
+    for gi, d in enumerate(dane):
+        xc = 4.4 + 7.2 * gi
+        t0 = 0.4 + 2.6 * gi
+        okres = sc.tekst(xc, 7.45, d["okres"], 36, GREY, alpha=0)
+        kol = []
+        for j, (klucz, opis, col) in enumerate([("regula", "reguła\ntrendu", GREEN), ("long", "zawsze\nlong", FG),
+                                                ("mon", "wykresy\nz monety", GREY)]):
+            x = xc + (j - 1) * (BAR + 0.75)
+            t1 = t0 + 0.3 + 0.35 * j
+            pod = sc.tekst(x, 0.75, opis, 20, GREY, "Inter", "semibold", alpha=0, linespacing=1.1)
+            if klucz == "mon":
+                pas = Rectangle((x - BAR / 2, fy(d["dol"])), BAR, fy(d["gora"]) - fy(d["dol"]), color=GREY, alpha=0,
+                                lw=0, zorder=2)
+                ax.add_patch(pas)
+                kreska, = ax.plot([x - BAR / 2, x + BAR / 2], [fy(d["mon"])] * 2, color=FG, lw=3, alpha=0, zorder=3)
+                val = sc.tekst(x, fy(d["mon"]) + 0.3, f"{proc0(d['mon'])}", 30, FG, alpha=0, zorder=6)
+                zakres = sc.tekst(x, fy(d["gora"]) + 0.3, f"{proc0(d['dol'])} … {proc0(d['gora'])}", 18, GREY, "Inter",
+                                  alpha=0, zorder=6)
+                kol.append(("mon", t1, pas, kreska, val, zakres, pod))
+            else:
+                r = Rectangle((x - BAR / 2, fy(0)), BAR, 0, color=col, lw=0, zorder=3)
+                ax.add_patch(r)
+                val = sc.tekst(x, 0, proc0(d[klucz]), 40, col, alpha=0, zorder=6)
+                kol.append(("bar", t1, r, d[klucz], val, pod))
+        elems.append((t0, okres, kol))
+
+    def update(t):
+        for t0, okres, kol in elems:
+            okres.set_alpha(gladko(t, t0, t0 + 0.35))
+            for e in kol:
+                if e[0] == "bar":
+                    _, t1, r, v, val, pod = e
+                    u = gladko(t, t1, t1 + 0.7)
+                    r.set_height(fy(v * u) - fy(0))
+                    top = max(fy(v * u), fy(0))
+                    val.set_position((r.get_x() + BAR / 2, top + 0.38))
+                    val.set_text(proc0(v * u))
+                    val.set_alpha(min(1.0, 3 * u))
+                    pod.set_alpha(gladko(t, t1 - 0.1, t1 + 0.2))
+                else:
+                    _, t1, pas, kreska, val, zakres, pod = e
+                    a = gladko(t, t1, t1 + 0.5)
+                    pas.set_alpha(0.38 * a)
+                    kreska.set_alpha(a)
+                    val.set_alpha(gladko(t, t1 + 0.3, t1 + 0.6))
+                    zakres.set_alpha(gladko(t, t1 + 0.3, t1 + 0.6))
+                    pod.set_alpha(gladko(t, t1 - 0.1, t1 + 0.2))
+
+    return sc, update, 0.4 + 2.6 + 0.3 + 0.7 + 0.7 + 2.5
+
+
 def a_kapital_2008(D):
     kap = D.kap()
     eq_ts, eq_lg = kap["tsmom"], kap["zawsze_long"]
@@ -2629,6 +2724,8 @@ SCENY = [
          "tsmom_kapital.csv"),
     Anim("4_12_kapital_2008", a_kapital_2008, "4. „…w 2008 roku… zarabiała”, potem (opcjonalnie) lata od 2009",
          "tsmom_kapital.csv"),
+    Anim("4_12a_okresy", a_okresy, "4. „Do 2009 roku reguła robiła 17% rocznie. Od 2010 tylko 2%…”: reguła, zawsze "
+         "long i pas monety w dwóch okresach", "tsmom_okresy.csv"),
     Anim("4_13_tablica_runda4", _tablica(4), "4. Koniec rundy 4 (wariant A albo B wychodzi z danych)",
          "+ tsmom_podsumowanie.csv"),
     Anim("4_14_tablica_koniec", _tablica(5), "4. „Cztery rundy, cztery remisy…”: tablica z podsumowaniem",

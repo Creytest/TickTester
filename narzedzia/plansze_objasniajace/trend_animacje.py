@@ -2041,6 +2041,120 @@ def a_definicje(D):
     return sc, update, 0.5 + 3.3 * 2 + 4.0
 
 
+def a_trzy_definicje(D):
+    """Trzy definicje trendu narysowane na wymyślonych wykresach: 1-2-3 na jednym kadrze, każda kończy się
+    pieczątką TREND."""
+    sc = Scena()
+    ax = sc.ax
+    rng = np.random.default_rng(7)
+    SZ, ODST, X_START = 4.7, 0.45, 0.4
+    Y0, Y1 = 2.0, 6.3
+    T_KROK, T0 = 3.8, 0.4
+    sceny, ramki = [], []
+
+    def okno(k):
+        x0 = X_START + k * (SZ + ODST)
+        ramki.append(sc.panel(x0, 1.35, SZ, 6.0, alpha=0))
+        return x0 + 0.3, x0 + SZ - 0.3
+
+    def skala(p, x0, x1):
+        lo, hi = p.min(), p.max()
+        fx = lambda i: x0 + (x1 - x0) * np.asarray(i, float) / (len(p) - 1)  # noqa: E731
+        fy = lambda v: Y0 + (Y1 - Y0) * (np.asarray(v, float) - lo) / (hi - lo)  # noqa: E731
+        return fx, fy
+
+    # 1) Donchian: boczniak, potem wybicie ponad szczyt z ostatnich 4 tygodni (20 sesji)
+    x0, x1 = okno(0)
+    n = 60
+    i = np.arange(n)
+    p = (10 + np.interp(i, [0, 12, 20, 30, 38, 46, 59], [0.9, 0.2, 0.7, 0.0, 0.8, 0.5, 3.4])
+         + np.r_[rng.normal(0, 0.14, 46), rng.normal(0, 0.06, 14)])
+    wyb = 46 + int(np.argmax(p[46:] > p[26:46].max()))     # pierwsza sesja nad szczytem z 20 poprzednich
+    szczyt = p[wyb - 20:wyb].max()
+    fx, fy = skala(p, x0, x1)
+    l1 = Linia(ax, fx(np.arange(n)), fy(p), color=FG, lw=3.2, zorder=4)
+    okno1 = Rectangle((fx(wyb - 20), Y0 - 0.15), fx(wyb) - fx(wyb - 20), Y1 - Y0 + 0.3, color=GREY, alpha=0,
+                      lw=0, zorder=1)
+    ax.add_patch(okno1)
+    kres1, = ax.plot([fx(wyb - 20), x1], [fy(szczyt)] * 2, color=GREY, lw=2, ls=(0, (5, 4)), alpha=0, zorder=3)
+    opis1 = sc.tekst((fx(wyb - 20) + fx(wyb)) / 2, Y0 - 0.4, "4 TYGODNIE", 18, GREY, "Inter", "semibold", alpha=0)
+    sceny.append(dict(linia=l1, u_mark=(wyb + 1) / n, x=fx(wyb), y=fy(p[wyb]), dodatki=[okno1, kres1, opis1],
+                      alfy=[0.22, 0.9, 1.0], tyt="NAJWYŻEJ OD 4 TYGODNI", xc=(x0 + x1) / 2))
+
+    # 2) SMA 200: cena pod opadającą średnią, potem ją przebija
+    x0, x1 = okno(1)
+    n = 80
+    i = np.arange(n)
+    sma = 10 - 0.012 * i + 0.00015 * i ** 2
+    odl = np.interp(i, [0, 20, 45, 58, 66, 79], [-1.0, -2.2, -1.6, -0.4, 0.5, 2.2])
+    p = sma + odl + rng.normal(0, 0.18, n)
+    prz = int(np.argmax((p > sma) & (i > 55)))
+    fx, fy = skala(np.r_[p, sma], x0, x1)
+    fx = lambda k, _x0=x0, _x1=x1: _x0 + (_x1 - _x0) * np.asarray(k, float) / (n - 1)  # noqa: E731
+    l_sma = Linia(ax, fx(i), fy(sma), color=GREY, lw=2.6, zorder=3)
+    l2 = Linia(ax, fx(i), fy(p), color=FG, lw=3.2, zorder=4)
+    opis2 = sc.tekst(fx(4), fy(sma[4]) + 0.35, "SMA 200", 18, GREY, "Inter", "semibold", ha="left", alpha=0)
+    sceny.append(dict(linia=l2, extra=l_sma, u_mark=(prz + 1) / n, x=fx(prz), y=fy(p[prz]), dodatki=[opis2],
+                      alfy=[1.0], tyt="NAD ŚREDNIĄ Z 200 DNI", xc=(x0 + x1) / 2))
+
+    # 3) Momentum 12 miesięcy: dziś wyżej niż rok temu
+    x0, x1 = okno(2)
+    n = 61
+    i = np.arange(n)
+    p = 10 + np.interp(i, [0, 10, 24, 38, 60], [0.5, 0.0, -1.0, 0.4, 2.4]) + rng.normal(0, 0.12, n)
+    p[10] = 10.0
+    p[-3:] = p[-4] + np.array([0.08, 0.16, 0.26])   # „dziś” na szczycie
+    fx, fy = skala(p, x0, x1)
+    r0 = 10
+    kres3, = ax.plot([fx(r0), fx(n - 1)], [fy(p[r0])] * 2, color=GREY, lw=2, ls=(0, (5, 4)), alpha=0, zorder=3)
+    strz3, = ax.plot([fx(n - 1)] * 2, [fy(p[r0]), fy(p[-1])], color=GREEN, lw=3.5, alpha=0, zorder=5)
+    p_rok, = ax.plot([fx(r0)], [fy(p[r0])], "o", ms=13, color=GREY, alpha=0, zorder=6)
+    t_rok = sc.tekst(fx(r0) - 0.1, fy(p[r0]) - 0.4, "ROK TEMU", 18, GREY, "Inter", "semibold", ha="right",
+                    alpha=0)
+    t_dzis = sc.tekst(fx(n - 1), fy(p[-1]) + 0.4, "DZIŚ", 18, FG, "Inter", "semibold", ha="right", alpha=0)
+    l3 = Linia(ax, fx(i), fy(p), color=FG, lw=3.2, zorder=4)
+    sceny.append(dict(linia=l3, u_mark=1.0, x=fx(n - 1), y=fy(p[-1]), dodatki=[p_rok, t_rok, kres3, strz3, t_dzis],
+                      alfy=[1, 1, 0.9, 1, 1], tyt="WYŻEJ NIŻ ROK TEMU", xc=(x0 + x1) / 2, rok=r0 / (n - 1)))
+
+    for k, s in enumerate(sceny):
+        s["t0"] = T0 + T_KROK * k
+        s["tyt_t"] = sc.tekst(s["xc"], 7.85, s["tyt"], sc.dopasuj(s["tyt"], 34, SZ - 0.3), alpha=0)
+        s["nr"] = sc.tekst(s["xc"], 6.95, str(k + 1), 26, GREY, alpha=0)
+        s["kolko"], = ax.plot([], [], "o", ms=34, mfc="none", mec=GREEN, mew=3.5, zorder=7)
+        s["stamp"] = Pieczatka(sc, s["xc"], 0.75, "TREND", GREEN, 34)
+    sc.tekst(W - 0.25, 0.2, "ilustracja", 16, GREY, "Inter", ha="right")
+
+    def update(t):
+        for s, ramka in zip(sceny, ramki):
+            t0 = s["t0"]
+            a = gladko(t, t0, t0 + 0.35)
+            ramka.set_alpha(a)
+            s["tyt_t"].set_alpha(a)
+            s["nr"].set_alpha(a)
+            if "extra" in s:
+                s["extra"].do(lin(t, t0 + 0.2, t0 + 0.9))
+            u = lin(t, t0 + 0.3, t0 + 2.3)
+            s["linia"].do(u)
+            # dodatki pojawiają się zaraz przed momentem sygnału (dla 3: punkt rok temu, gdy linia go mija)
+            for j, (e, amax) in enumerate(zip(s["dodatki"], s["alfy"])):
+                if "rok" in s:
+                    start = s["rok"] if j < 2 else 0.96
+                else:
+                    start = s["u_mark"] - 0.25 if j == 0 or len(s["dodatki"]) == 1 else s["u_mark"] - 0.12
+                e.set_alpha(amax * gladko(u, start, min(1.0, start + 0.08)) if u < 1 or start < 1 else amax)
+            tm = t0 + 0.3 + 2.0 * s["u_mark"]
+            c = lin(t, tm, tm + 0.3)
+            if c > 0:
+                s["kolko"].set_data([s["x"]], [s["y"]])
+                s["kolko"].set_markersize(34 * (1.6 - 0.6 * c))
+                s["kolko"].set_alpha(c)
+            else:
+                s["kolko"].set_data([], [])
+            s["stamp"].pokaz(t, tm + 0.35)
+
+    return sc, update, T0 + T_KROK * 3 + 1.2
+
+
 def a_regula_funduszy(D):
     sc = Scena()
     ax = sc.ax
@@ -2501,6 +2615,8 @@ SCENY = [
     Anim("4_04_tablica_runda2", _tablica(2), "4. Koniec rundy 2, po 4_razem.mp4", "+ summary.csv z --szeroki"),
     Anim("4_05_definicje", a_definicje, "4. Runda 3: trzy definicje po kolei",
          "summary.csv z --szeroki (bez niego 5 rynków)"),
+    Anim("4_05a_trzy_definicje", a_trzy_definicje, "4. „Trzy inne definicje…”, przed 4_05: wybicie szczytu z 4 tygodni, "
+         "przebicie SMA 200, wyżej niż rok temu; każda z pieczątką TREND (ilustracja)"),
     Anim("4_06_tablica_runda3", _tablica(3), "4. Koniec rundy 3", "+ summary.csv z --szeroki"),
     Anim("4_07_regula_funduszy", a_regula_funduszy, "4. Runda 4, „Rynek wyżej niż rok temu, kupujesz…” (ilustracja)"),
     Anim("4_08_kapital_regula", a_kapital_regula, "4. „Reguła zarabia: 10% rocznie”: sama zielona linia",

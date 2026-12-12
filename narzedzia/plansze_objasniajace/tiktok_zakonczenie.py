@@ -9,6 +9,9 @@ Wyjście (nowe pliki, nic nie jest kasowane ani przenoszone; ponowne uruchomieni
     nagrania/TikTok/zakonczenie/3_obietnica_vs_wynik.mp4   — obiecany vs mediana Win Rate (10 s)
     nagrania/TikTok/zakonczenie/4_zapowiedz_trend.mp4      — „Następny odcinek: czy trend istnieje?” (8 s)
     nagrania/TikTok/zakonczenie/5_plansza_koncowa.mp4      — 20 s pod ekran końcowy YouTube
+    nagrania/TikTok/zakonczenie/10_wlasny_backtest.mp4     — „Zrób własny backtest albo podeślij mi strategię” (6 s)
+    nagrania/TikTok/zakonczenie/11_w_przygotowaniu.mp4     — TradingView, Reddit, RSI (7 s)
+    nagrania/TikTok/zakonczenie/12_pierwszy_odcinek.mp4    — pierwszy odcinek, krytyka, komentarze (8 s)
     + PNG ostatniej klatki każdej animacji (ta sama nazwa).
 Użycie:
     python narzedzia/plansze_objasniajace/tiktok_zakonczenie.py [--png] [--tylko 2_tabela ...]
@@ -267,12 +270,56 @@ def koncowa(t, dur):
     return im
 
 
+# ---------------------------------------------------------------- 10–12. ostatnie zdania narracji (Kamil, 12.12)
+def _srodek(d, y, tekst, f, kolor, t, t0, dy=24):
+    a = ease((t - t0) / 0.5)
+    napis(d, (W / 2, y + dy * (1 - a)), tekst, f, kolor, a, "mt")
+
+
+def wlasny_backtest(t, dur):
+    im, d = nowa()
+    _srodek(d, 330, "ZRÓB WŁASNY BACKTEST", anton(150), WH, t, 0.0)
+    _srodek(d, 560, "albo podeślij mi strategię", inter(56, "Regular"), GREY, t, 0.6)
+    return najazd(im, t, dur)
+
+
+W_PRZYGOTOWANIU = ["TRADINGVIEW", "REDDIT", "RSI"]
+
+
+def w_przygotowaniu(t, dur):
+    im, d = nowa()
+    _srodek(d, 220, "W PRZYGOTOWANIU", anton(120), WH, t, 0.0)
+    kw, kh, gap = 440, 220, 50
+    x0 = (W - 3 * kw - 2 * gap) / 2
+    for i, nazwa in enumerate(W_PRZYGOTOWANIU):
+        a = ease((t - 0.6 - 0.35 * i) / 0.45)
+        if a <= 0:
+            continue
+        x, y = x0 + i * (kw + gap), 500 + 30 * (1 - a)
+        d.rounded_rectangle([x, y, x + kw, y + kh], radius=18, fill=mix(BG, TILE, a), outline=mix(BG, EDGE, a), width=3)
+        d.line([x + 34, y + 34, x + 94, y + 34], fill=mix(BG, GR, a), width=6)
+        napis(d, (x + kw / 2, y + kh / 2 + 12), nazwa, anton(70), WH, a, "mm")
+    return najazd(im, t, dur)
+
+
+def pierwszy_odcinek(t, dur):
+    im, d = nowa()
+    _srodek(d, 250, "TO MÓJ PIERWSZY ODCINEK", anton(130), WH, t, 0.0)
+    _srodek(d, 470, "Konstruktywna krytyka mile widziana", inter(56, "SemiBold"), GR, t, 0.6)
+    _srodek(d, 600, "Źle odwzorowana strategia? Napisz w komentarzu.", inter(46, "Regular"), GREY, t, 1.2)
+    _srodek(d, 670, "Chętnie ją poprawię albo dopracuję razem z Tobą.", inter(46, "Regular"), GREY, t, 1.5)
+    return najazd(im, t, dur)
+
+
 ANIMACJE = {
     "1_licznik": (licznik, 8.0),
     "2_tabela": (tabela, 10.0),
     "3_obietnica_vs_wynik": (obietnica, 10.0),
     "4_zapowiedz_trend": (zapowiedz, 8.0),
     "5_plansza_koncowa": (koncowa, 20.0),
+    "10_wlasny_backtest": (wlasny_backtest, 6.0),
+    "11_w_przygotowaniu": (w_przygotowaniu, 7.0),
+    "12_pierwszy_odcinek": (pierwszy_odcinek, 8.0),
 }
 
 

@@ -156,6 +156,13 @@ DOKLADNE = {
     "ZANIM UWIERZYSZ W 90%": "BEFORE YOU BELIEVE 90%",
     "Liczba transakcji": "Number of trades",
     "Koszty": "Costs",
+    "ZRÓB WŁASNY BACKTEST": "RUN YOUR OWN BACKTEST",
+    "albo podeślij mi strategię": "or send me the strategy",
+    "W PRZYGOTOWANIU": "COMING SOON",
+    "TO MÓJ PIERWSZY ODCINEK": "THIS IS MY FIRST EPISODE",
+    "Konstruktywna krytyka mile widziana": "Constructive criticism welcome",
+    "Źle odwzorowana strategia? Napisz w komentarzu.": "Got a strategy wrong? Tell me in the comments.",
+    "Chętnie ją poprawię albo dopracuję razem z Tobą.": "I'll gladly fix it or work on it with you.",
     "NASTĘPNE: POJEDYNCZE WSKAŹNIKI": "NEXT: SINGLE INDICATORS",
     "Jaki wskaźnik sprawdzić? Napisz w komentarzu.": "Which indicator should I test? Tell me in the comments.",
 }

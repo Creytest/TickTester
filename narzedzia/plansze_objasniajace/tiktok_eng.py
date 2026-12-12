@@ -1,6 +1,6 @@
 """Cała angielska wersja materiałów odcinka z TikToka jedną komendą → nagrania/TikTok_ENG/.
 
-Uruchamia istniejące generatory z flagą --lang en (słownik: jezyk_en.py). Polskie pliki w nagrania/TikTok/
+Uruchamia istniejące generatory z flagą --lang en (html_eng.py tłumaczy gotowe wykresy HTML z wyników) (słownik: jezyk_en.py). Polskie pliki w nagrania/TikTok/
 zostają nietknięte. Wyniki (plansze_*/, seria strat, koszty, Cloud MA) liczą się z Twoich lokalnych
 wyników w nagrania/TikTok/<Strategia>/wyniki/, więc odpal to u siebie.
 
@@ -26,6 +26,7 @@ KROKI = [
     ["tiktok_zakonczenie.py"] + (["--png"] if PNG else []),
     ["tiktok_wnioski.py"] + (["--png"] if PNG else []),
     ["wyniki_animacja.py", "--wszystkie", "--odcinek", "TikTok"] + (["--png"] if PNG else []),
+    ["html_eng.py"],                                         # wykresy HTML z wyników (kopie po angielsku)
 ]
 
 if __name__ == "__main__":

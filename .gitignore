@@ -15,3 +15,4 @@ nagrania/**/wyniki*/
 
 # Animacje MP4 plansz (rynki_animacja, zasady_animacja, wyniki_animacja) — liczone u siebie, leżą obok PNG.
 nagrania/**/*.mp4
+nagrania/_brak_tlumaczen.txt

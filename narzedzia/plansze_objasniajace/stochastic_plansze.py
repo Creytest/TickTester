@@ -9,8 +9,10 @@ from matplotlib.patches import Rectangle, FancyBboxPatch
 BG, FG, GREEN, RED = "#0B0D10", "#F2F2F2", "#00D084", "#FF3B30"
 GREY = "#6B7280"
 plt.rcParams["font.family"] = ["Inter", "DejaVu Sans"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 NAGRANIA = Path(__file__).resolve().parents[2] / "nagrania"
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else NAGRANIA / "TikTok" / "BigBeluga_Stoch_80percent"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else jezyk.sciezka(NAGRANIA / "TikTok" / "BigBeluga_Stoch_80percent")
 
 # 9 poprzednich świec: (open, high, low, close)
 PAST = [(50, 62, 44, 58), (58, 66, 52, 54), (54, 57, 30, 36), (36, 82, 34, 76),

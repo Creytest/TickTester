@@ -25,6 +25,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
@@ -43,7 +45,7 @@ from strategies.tiktok.CloudMA_EMA30_74 import ema  # noqa: E402
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 TYLKO_PNG = "--png" in sys.argv
-OUT = Path(ARGS[0]) if ARGS else ROOT / "nagrania" / "TikTok" / "EMA9_VWAP"
+OUT = Path(ARGS[0]) if ARGS else jezyk.sciezka(ROOT / "nagrania" / "TikTok" / "EMA9_VWAP")
 NAZWA = "vwap_reset"
 FPS = 30
 YUV_BT709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-pix_fmt", "yuv420p",

@@ -50,7 +50,8 @@ for _f in (Path(__file__).resolve().parent / "fonts").glob("*.[ot]tf"):
 from narzedzia.odcinki import NAGRANIA, folder_wynikow  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rynki_animacja import animacja as rynki_animacja  # noqa: E402
-from rynki_plansza import period_text  # noqa: E402
+from rynki_plansza import period_text, plansza as rynki_plansza  # noqa: E402
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/.../wyniki/)
 
 FPS = 30
 # RGB → YUV wg BT.709 i oznaczenie pliku jako BT.709. Bez tego ffmpeg liczy BT.601,
@@ -226,6 +227,19 @@ def animuj(strategy: str, args, video: bool) -> None:
         summary, equities, period, out, rynki = wczytaj(strategy)
     _, counted, _, subtitle, note = P.plansze_context(summary, period, getattr(module, "MIN_TRADES", None))
 
+    if jezyk.EN:
+        # Angielska wersja: wyniki czytamy z polskiego folderu, plansze zapisujemy w nagrania/<Odcinek>_ENG/.
+        # PNG (0_rynki, 1_mediany, 2_wykres_kapitalu, 3_tabela) robimy tu, bo run_all_assets robi tylko polskie.
+        out = jezyk.sciezka(out)
+        from narzedzia.tick_config import COMMISSION
+        costs = "spread z danych + prowizja " + ", ".join(
+            f"{a} {COMMISSION[a] * 100:.4g}%" for a in dict.fromkeys(summary["asset"]) if a in COMMISSION
+        ) + " za stronę + 1 tick poślizgu (przybliżone)"
+        rynki_plansza(*rynki[:2], out / "0_rynki.png", rynki[2])
+        if not args.testowe:   # dane testowe nie mają kolumn tabeli
+            P.save_plansze(out, summary, equities, title, period, costs, claim,
+                           getattr(module, "MIN_TRADES", None),
+                           getattr(module, "NO_TRADES_TEXT", "brak transakcji"))
     out.mkdir(parents=True, exist_ok=True)
     # Starego wyniki/animacja/ (do 2026-11-26) NIE kasujemy: klipy z niego mogą być w montażu
     # w DaVinci, a skasowany plik = klip offline. Usuń go ręcznie, gdy nie jest już potrzebny.

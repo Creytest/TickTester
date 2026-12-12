@@ -29,6 +29,9 @@ import sys
 from math import pi, sin
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: angielska wersja TikToka w nagrania/TikTok_ENG/)
+
 ARGV = sys.argv[1:]
 sys.argv = sys.argv[:1]      # skrypty plansz czytają sys.argv przy imporcie (folder zapisu)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,7 +74,7 @@ TYTULY = {"SecondEntry": "SECOND ENTRY", "IBS_MeanReversion": "IBS MEAN REVERSIO
           "EMA9_19_Scalping": "EMA 9/19 SCALPING", "RSI_90": "RSI 90%", "MOC_MOO": "MOC → MOO",
           "Gold_ThuFri": "ZŁOTO: CZWARTEK–PIĄTEK", "ATH_ATR": "NOWY ATH + ATR", "IBS_GoldFutures": "IBS: ZŁOTO",
           "HolyGrail": "HOLY GRAIL"}
-STARY_STYL = {"TikTok"}   # odcinki (foldery w nagrania/) bez nowego wyglądu: film zmontowany, MP4 bez zmian
+STARY_STYL = {"TikTok", "TikTok_ENG"}   # odcinki (foldery w nagrania/) bez nowego wyglądu: film zmontowany, MP4 bez zmian
 # Sceny dopinane na końcu animacji wybranych strategii (zasady_dodatki.py), po kroku 3.
 DODATKI = {
     "SecondEntry": ("prog_50", "schody"),
@@ -118,7 +121,8 @@ def plansze():
     T.Seg.__init__, T.Seg.candles, Figure.savefig = _seg_init, _seg_candles, _savefig
     T.SSL_FVG_ZBLIZENIE = False   # SSL + IFVG: FVG na wykresie zamiast cięcia do powiększenia (PNG bez zmian)
     try:
-        for fn in T.ALL + R.ALL + [I.main]:
+        # po angielsku na razie tylko TikTok (reszta nie ma słownika)
+        for fn in (T.ALL if jezyk.EN else T.ALL + R.ALL + [I.main]):
             fn()
     finally:
         T.Seg.__init__, T.Seg.candles, Figure.savefig = _init, _candles, _orig_save

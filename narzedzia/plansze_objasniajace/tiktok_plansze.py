@@ -19,6 +19,8 @@ from matplotlib import font_manager
 from matplotlib.patches import Rectangle, Polygon
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 TIKTOK = HERE.parents[1] / "nagrania" / "TikTok"
 # Nazwa planszy → folder strategii w nagrania/TikTok/.
@@ -248,7 +250,7 @@ def figure():
 
 
 def save(fig, name):
-    path = OUT / f"{name}.png" if OUT else TIKTOK / STRATEGIE[name] / "plansza_zasady.png"
+    path = OUT / f"{name}.png" if OUT else jezyk.sciezka(TIKTOK / STRATEGIE[name] / "plansza_zasady.png")
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, facecolor=BG)
     plt.close(fig)

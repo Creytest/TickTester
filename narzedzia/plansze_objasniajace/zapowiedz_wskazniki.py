@@ -20,10 +20,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FONTS = HERE / "fonts"
-OUT = ROOT / "nagrania" / "TikTok"
+OUT = jezyk.sciezka(ROOT / "nagrania" / "TikTok")
 NAZWA = "zapowiedz_wskazniki"
 
 W, H, FPS, DUR = 1920, 1080, 30, 8.0

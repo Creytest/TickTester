@@ -34,6 +34,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFilter
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
@@ -43,7 +45,7 @@ from tiktok_zakonczenie import (BG, DIM, EDGE, FPS, GR, GREY, H, RD, TILE, W, WH
                                 inter, mix, napis, najazd, nowa, tytul)
 
 TIKTOK = ROOT / "nagrania" / "TikTok"
-OUT = TIKTOK / "zakonczenie"
+OUT = jezyk.sciezka(TIKTOK / "zakonczenie")   # wyniki z TikTok/, zapis po angielsku do TikTok_ENG/
 
 NAZWY = {
     "LuxAlgo_SR_Breaks_MSTS": "LuxAlgo S/R Breaks + MSTS",

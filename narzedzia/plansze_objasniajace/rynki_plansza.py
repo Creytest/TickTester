@@ -21,6 +21,8 @@ from matplotlib.patches import FancyBboxPatch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import jezyk  # noqa: E402  (--lang en: tylko TikTok, napisy po angielsku, zapis do nagrania/TikTok_ENG/)
 for f in (HERE / "fonts").glob("*.[ot]tf"):
     font_manager.fontManager.addfont(str(f))
 BG, FG, GREEN, RED, GREY, CARD, LINE = "#0B0D10", "#F2F2F2", "#00D084", "#FF3B30", "#8A919C", "#14181E", "#262B33"
@@ -162,6 +164,8 @@ def cele():
     # (run_all_assets: START_DATE = "2006-01-01", CHUNK_YEARS = 5).
     out.append((["XAUUSD"], ["5min"], ROOT / "nagrania" / "Reddit" / "Gold_ThuFri" / "plansza_rynki.png",
                 period_text("2006-01-01", "2025-12-31")))
+    if jezyk.EN:   # angielska wersja na razie tylko dla TikToka
+        out = [(a, t, jezyk.sciezka(p), per) for a, t, p, per in out if "TikTok" in p.parts]
     # Ta sama ścieżka drugi raz = wyjątek powyżej wygrywa (jak dotąd: zapisywał się później).
     return list({str(c[2]): c for c in out}.values())
 

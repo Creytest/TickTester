@@ -7,6 +7,8 @@ pod tą samą nazwą w nagrania/TikTok_ENG/<Strategia>/wyniki*/. Polskie pliki z
     python narzedzia/plansze_objasniajace/html_eng.py                 # wszystkie strategie z TikToka
     python narzedzia/plansze_objasniajace/html_eng.py EMA9 SR_Retest  # wybrane
     python narzedzia/plansze_objasniajace/html_eng.py --odcinek Reddit
+    python narzedzia/plansze_objasniajace/html_eng.py --jasne         # bez ciemnego motywu kanału
+Domyślnie kopie dostają ciemny motyw kanału (#0B0D10, #F2F2F2, świece #00D084/#FF3B30).
 Polskie znaki, które zostały w pliku po zamianie, skrypt wypisuje (do dopisania w SLOWNIK).
 """
 from __future__ import annotations
@@ -115,11 +117,69 @@ def tlumacz_fragment(s: str) -> str:
     return s.replace('lang="pl"', 'lang="en"')
 
 
+# Ciemny motyw kanału: po narysowaniu wykresu podmienia kolory tła, siatki, tekstu i serii.
+CIEMNY = r"""
+<style>html,body{background:#0B0D10!important;color:#F2F2F2}
+button{background:#14181E!important;color:#F2F2F2!important;border:1px solid #262B33!important;border-radius:6px}</style>
+<script>
+(function () {
+  var BG = '#0B0D10', FG = '#F2F2F2', GRID = '#1E242C', GREY = '#8A919C';
+  var MAPA = {'black': FG, '#000': FG, '#000000': FG, 'white': BG, '#ffffff': BG, '#fff': BG,
+              'gray': GREY, 'grey': GREY, 'green': '#00D084', 'red': '#FF3B30', 'darkgreen': '#00D084',
+              '#26a69a': '#00D084', '#ef5350': '#FF3B30'};
+  function kolor(c) { if (typeof c !== 'string') return c; var k = MAPA[c.toLowerCase()]; return k || c; }
+  function ciemny(gd) {
+    if (!gd || !gd.data || gd._ciemny) return;
+    gd._ciemny = true;
+    gd.data.forEach(function (t) {
+      if (t.line && t.line.color) t.line.color = kolor(t.line.color);
+      if (t.marker) {
+        if (t.marker.symbol === 'x' && t.marker.color === 'black') {   // exit marker: light cross, dark outline
+          t.marker.color = FG; if (t.marker.line) t.marker.line.color = BG;
+        } else {
+          if (typeof t.marker.color === 'string') t.marker.color = kolor(t.marker.color);
+          if (t.marker.line && t.marker.line.color === 'black') t.marker.line.color = BG;
+        }
+      }
+      if (t.textfont && typeof t.textfont.color === 'string') t.textfont.color = kolor(t.textfont.color);
+      if (t.increasing && t.increasing.line) t.increasing.line.color = '#00D084';
+      if (t.decreasing && t.decreasing.line) t.decreasing.line.color = '#FF3B30';
+    });
+    var L = gd.layout;
+    L.paper_bgcolor = BG; L.plot_bgcolor = BG;
+    L.font = Object.assign({}, L.font, {color: FG});
+    if (L.title && L.title.font) L.title.font.color = FG;
+    if (L.legend) { L.legend.bgcolor = BG; L.legend.font = Object.assign({}, L.legend.font, {color: FG}); }
+    Object.keys(L).forEach(function (k) {
+      if (/^[xy]axis\d*$/.test(k)) {
+        var a = L[k]; a.gridcolor = GRID; a.zerolinecolor = GRID; a.linecolor = GRID;
+        a.tickfont = Object.assign({}, a.tickfont, {color: GREY});
+        if (a.title) a.title.font = Object.assign({}, a.title.font, {color: GREY});
+      }
+    });
+    (L.annotations || []).forEach(function (a) {
+      if (a.font && a.font.color) a.font.color = kolor(a.font.color);
+      else a.font = Object.assign({}, a.font, {color: FG});
+    });
+    (L.shapes || []).forEach(function (s) { if (s.line && s.line.color) s.line.color = kolor(s.line.color); });
+    Plotly.react(gd, gd.data, L);
+  }
+  function wszystkie() { document.querySelectorAll('.js-plotly-plot').forEach(ciemny); }
+  if (document.readyState === 'complete') setTimeout(wszystkie, 0);
+  else window.addEventListener('load', function () { setTimeout(wszystkie, 0); });
+})();
+</script>
+"""
+
+
 def main():
     args = sys.argv[1:]
     if "--lang" in args:          # tiktok_eng.py dopisuje --lang en do każdego kroku
         i = args.index("--lang")
         del args[i:i + 2]
+    jasne = "--jasne" in args
+    if jasne:
+        args.remove("--jasne")
     odcinek = "TikTok"
     if "--odcinek" in args:
         i = args.index("--odcinek")
@@ -133,6 +193,9 @@ def main():
         dst = ROOT / "nagrania" / f"{odcinek}_ENG" / src.relative_to(src_root)
         dst.parent.mkdir(parents=True, exist_ok=True)
         html = tlumacz(src.read_text(encoding="utf-8"))
+        if not jasne:
+            i = html.rfind("</body>")
+            html = html[:i] + CIEMNY + html[i:] if i >= 0 else html + CIEMNY
         dst.write_text(html, encoding="utf-8")
         reszta = sorted(set(m.group(0) for m in _PL.finditer(re.sub(r"<script[^>]*>.{500000,}?</script>", "", html,
                                                                       flags=re.S))))

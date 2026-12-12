@@ -117,6 +117,9 @@ def tlumacz_fragment(s: str) -> str:
 
 def main():
     args = sys.argv[1:]
+    if "--lang" in args:          # tiktok_eng.py dopisuje --lang en do każdego kroku
+        i = args.index("--lang")
+        del args[i:i + 2]
     odcinek = "TikTok"
     if "--odcinek" in args:
         i = args.index("--odcinek")

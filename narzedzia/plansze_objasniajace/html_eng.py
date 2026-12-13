@@ -40,17 +40,29 @@ SLOWNIK = {
     "Wyjście": "Exit",
     "wejście ": "entry ",
     "wyjście ": "exit ",
-    "wynik netto: ": "net result: ",
-    "Wynik netto (%)": "Net result (%)",
-    "Wynik netto: ": "Net result: ",
-    "Wynik netto": "Net result",
-    "Wynik dnia %": "Daily result %",
+    "wynik netto: ": "net P&L: ",
+    "%{y:,.2f} $": "$%{y:,.2f}",
+    "Wynik netto (%)": "Net return (%)",
+    "Wynik netto: ": "Net return: ",
+    "Wynik netto": "Net return",
+    "Wynik dnia %": "Daily return %",
+    '"Zysk"': '"Profit"',
+    "Zysk<br>": "Profit<br>",
+    '"Strata"': '"Loss"',
+    "Strata<br>": "Loss<br>",
+    " | świece dzienne": " | daily candles",
+    " | fragment ": " | segment ",
     "poza statystyką: ": "excluded from stats: ",
+    "Poza statystyką: ": "Excluded from stats: ",
+    " kombinacja z < ": " combination with < ",
+    " kombinacje z < ": " combinations with < ",
+    " kombinacji z < ": " combinations with < ",
+    " transakcji (koniec tabeli)": " trades (end of table)",
     "brak transakcji": "no trades",
     "za mało transakcji": "too few trades",
     "transakcji": "trades",
     "W nawiasach: bez prowizji (gross). Avg trade: % kapitału.":
-        "In brackets: without commission (gross). Avg trade: % of capital.",
+        "In brackets: gross (before commission). Avg trade: % of capital.",
     "Podpisy linii": "Line labels",
     "Pokaż wyniki": "Show results",
     "Schowaj wyniki": "Hide results",
@@ -74,7 +86,15 @@ SLOWNIK = {
     "SFP short (zła świeca)": "SFP short (wrong candle)",
     "BSL (płynność nad szczytem)": "BSL (liquidity above the high)",
     "SSL (płynność pod dołkiem)": "SSL (liquidity below the low)",
+    "(delta / wolumen)": "(delta / volume)",
+    # nazwy strategii (NAME) w tytułach
+    "SL na swingu": "swing SL",
     # podsumowanie (summary_chart.py)
+    "NA PLUSIE PO KOSZTACH": "IN PROFIT AFTER COSTS",
+    "MEDIANA WYNIKU": "MEDIAN RETURN",
+    "NAJLEPSZA": "BEST",
+    "NAJGORSZA": "WORST",
+    "<b>Uwagi</b>": "<b>Notes</b>",
     "Aktywo": "Asset",
     "Interwał": "Timeframe",
     "Transakcje": "Trades",
@@ -86,8 +106,21 @@ SLOWNIK = {
     "mediana": "median",
 }
 
+# Napisy z liczbami. W JSON Plotly <, >, / bywają zapisane jako \u003c, \u003e, \u002f.
+_LT, _GT, _SL = r"(?:<|\\u003c)", r"(?:>|\\u003e)", r"(?:/|\\u002f|\\/)"
+WZORCE = [
+    # nagłówek podsumowania: „2 z 5” → „2 of 5”
+    (re.compile(rf"({_LT}b{_GT})(\d+) z (\d+)({_LT}{_SL}b{_GT})"), r"\1\2 of \3\4"),
+    # dymek transakcji: „net P&L: -58.88 $” → „net P&L: -$58.88”
+    (re.compile(r"(net P(?:&|\\u0026)L: )(-?)(\d[\d,]*(?:\.\d+)?) \$"), r"\1\2$\3"),
+]
+
 _PL = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|\\u0(?:105|107|119|142|144|0f3|15b|17a|17c|104|106|118|141|143|0d3|15a|179|17b)",
                  re.I)
+# Polskie słowa bez ogonków, których _PL nie złapie (sprawdzane tylko na brzegach słów, nie w danych base64).
+_PL_SLOWA = re.compile(r"(?:(?<=[\s\"'>(|])|(?<=\\u003e))(mediana|wynik\w*|kombinacj\w*|transakcj\w*|zysk|strata|uwagi|"
+                       r"najlepsza|najgorsza|plusie|kosztach|swingu|wolumen\w*|brak|oraz|przy|sesj\w*|kapita\w*|dzienne|\d+ z \d+)"
+                       r"(?=[\s\"'<:)|,.\\]|$)", re.I)
 
 
 def _warianty(s: str) -> list[str]:
@@ -101,20 +134,36 @@ PARY = list(dict.fromkeys((w, en_w) for pl, en in sorted(SLOWNIK.items(), key=la
                           for w, en_w in zip(_warianty(pl), _warianty(en)) if w != en_w))
 
 
+def _kawalki(html: str) -> list[tuple[str, bool]]:
+    """HTML pocięty na (tekst, czy_biblioteka). Bibliotekę plotly.js poznajemy po nagłówku, nie po rozmiarze:
+    dane wykresu z roku na 1–5 min bywają większe niż sama biblioteka."""
+    wynik, poz = [], 0
+    for m in re.finditer(r"<script[^>]*>(.*?)</script>", html, flags=re.S):
+        if "plotly.js" in m.group(1)[:400]:
+            a, b = m.span(1)
+            wynik += [(html[poz:a], False), (html[a:b], True)]
+            poz = b
+    wynik.append((html[poz:], False))
+    return wynik
+
+
 def tlumacz(html: str) -> str:
-    # Biblioteki plotly.js (największy <script>) nie ruszamy — tłumaczymy tylko resztę.
-    skrypty = list(re.finditer(r"<script[^>]*>(.*?)</script>", html, flags=re.S))
-    lib = max(skrypty, key=lambda m: len(m.group(1)), default=None)
-    if lib and len(lib.group(1)) > 500_000:
-        a, b = lib.span(1)
-        return tlumacz_fragment(html[:a]) + html[a:b] + tlumacz_fragment(html[b:])
-    return tlumacz_fragment(html)
+    return "".join(t if lib else tlumacz_fragment(t) for t, lib in _kawalki(html))
 
 
 def tlumacz_fragment(s: str) -> str:
     for pl, en in PARY:
         s = s.replace(pl, en)
+    for wzor, zamiana in WZORCE:
+        s = wzor.sub(zamiana, s)
     return s.replace('lang="pl"', 'lang="en"')
+
+
+def zostalo_po_polsku(html: str) -> list[str]:
+    """Polskie znaki i słowa, które przetrwały tłumaczenie (poza biblioteką plotly.js)."""
+    tekst = "".join(t for t, lib in _kawalki(html) if not lib)
+    tekst = re.sub(r"(?m)^[ \t]*//[^\n]*", "", tekst)   # komentarze w JS wykresu są niewidoczne
+    return sorted(set(_PL.findall(tekst)) | {m.group(1) for m in _PL_SLOWA.finditer(tekst)})
 
 
 # Ciemny motyw kanału: po narysowaniu wykresu podmienia kolory tła, siatki, tekstu i serii.
@@ -128,6 +177,9 @@ button{background:#14181E!important;color:#F2F2F2!important;border:1px solid #26
               'gray': GREY, 'grey': GREY, 'green': '#00D084', 'red': '#FF3B30', 'darkgreen': '#00D084',
               '#26a69a': '#00D084', '#ef5350': '#FF3B30'};
   function kolor(c) { if (typeof c !== 'string') return c; var k = MAPA[c.toLowerCase()]; return k || c; }
+  var HEAD = '#14181E';
+  var TABELA = {'#f2f2f2': HEAD, '#e8faf3': '#0E2A20', '#ffecea': '#2C1517', '#eeeeee': '#1A1E24', 'white': BG};
+  function tlo(c) { return (typeof c === 'string' && TABELA[c.toLowerCase()]) || c; }
   function ciemny(gd) {
     if (!gd || !gd.data || gd._ciemny) return;
     gd._ciemny = true;
@@ -144,6 +196,17 @@ button{background:#14181E!important;color:#F2F2F2!important;border:1px solid #26
       if (t.textfont && typeof t.textfont.color === 'string') t.textfont.color = kolor(t.textfont.color);
       if (t.increasing && t.increasing.line) t.increasing.line.color = '#00D084';
       if (t.decreasing && t.decreasing.line) t.decreasing.line.color = '#FF3B30';
+      if (t.type === 'table') {                                        // summary table: dark cells, light text
+        ['header', 'cells'].forEach(function (k) {
+          var s = t[k]; if (!s) return;
+          var c = s.fill && s.fill.color;
+          s.fill = {color: c === undefined ? (k === 'header' ? HEAD : BG)
+                           : Array.isArray(c) ? c.map(function (x) { return Array.isArray(x) ? x.map(tlo) : tlo(x); })
+                           : tlo(c)};
+          s.font = Object.assign({}, s.font, {color: FG});
+          s.line = Object.assign({}, s.line, {color: GRID});
+        });
+      }
     });
     var L = gd.layout;
     L.paper_bgcolor = BG; L.plot_bgcolor = BG;
@@ -197,9 +260,8 @@ def main():
             i = html.rfind("</body>")
             html = html[:i] + CIEMNY + html[i:] if i >= 0 else html + CIEMNY
         dst.write_text(html, encoding="utf-8")
-        reszta = sorted(set(m.group(0) for m in _PL.finditer(re.sub(r"<script[^>]*>.{500000,}?</script>", "", html,
-                                                                      flags=re.S))))
-        print(f"ok {dst.relative_to(ROOT)}" + (f"   (zostały polskie znaki: {' '.join(reszta)})" if reszta else ""))
+        reszta = zostalo_po_polsku(html)
+        print(f"ok {dst.relative_to(ROOT)}" + (f"   (zostało po polsku: {' | '.join(reszta)})" if reszta else ""))
 
 
 if __name__ == "__main__":

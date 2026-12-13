@@ -8,13 +8,20 @@ ponowne uruchomienie nadpisuje te same nazwy):
     nagrania/TikTok/zakonczenie/9_checklista.mp4   — liczba transakcji, Risk to Reward, koszty
     + PNG ostatniej klatki (ta sama nazwa).
 
-Dane: nagrania/TikTok/<Strategia>/wyniki/ (podsumowanie_*.csv i *_transakcje.csv z run_all_assets.py).
-Najdłuższa seria = kolumna seria_strat (po kosztach) ze wszystkich podsumowań TikToka.
-„Przed kosztami” = te same transakcje bez prowizji i bez poślizgu 1 tick (kapitalizacja liczona od nowa).
-Spread zostaje w cenach Bid/Ask, dlatego domyślnie bierzemy BTCUSDT (spread ~1 tick, koszt = prowizja 0,05%).
+Dane: nagrania/TikTok/<Strategia>/wyniki/ — najnowsze podsumowanie_<Strategia>_<start>_<koniec>.csv
+(jak wyniki_animacja.py, czyli to samo, z czego są karty wyników w filmie) i *_transakcje.csv z tego testu.
+Przy każdym uruchomieniu skrypt porównuje dane z liczbami w filmie (tiktok_zakonczenie.STRATEGIE:
+X/N na plusie, mediana Win Rate i Profit Factor, razem 3/86) i z narracją (seria 84) — różnice wypisuje.
+  - Najdłuższa seria = kolumna seria_strat (po kosztach) ze wszystkich kombinacji TikToka.
+  - „Przed kosztami” = te same transakcje i te same pozycje (względem kapitału) bez prowizji,
+    poślizgu 1 tick i spreadu. Spread da się odjąć dokładnie tylko w BTCUSDT (Ask = Bid + 0,10 USD
+    z binance_ticks.SPREAD), dlatego scena bierze BTCUSDT z PF < 1 i co najmniej 1000 transakcji.
+    Kapitał po kosztach to kolumna capital z TickTestera, PF i liczba transakcji — z podsumowania.
+  - Cloud MA: zwrot i PF każdej kombinacji; na plusie = wynik netto > 0, jak X/N na kartach.
 
 Użycie (z głównego folderu repo):
     python narzedzia/plansze_objasniajace/tiktok_wnioski.py                    # wszystkie 4 sceny
+    python narzedzia/plansze_objasniajace/tiktok_wnioski.py --sprawdz          # tylko kontrola liczb, bez renderu
     python narzedzia/plansze_objasniajace/tiktok_wnioski.py --tylko 7_koszty
     python narzedzia/plansze_objasniajace/tiktok_wnioski.py --kandydaci        # lista kombinacji do sceny kosztów
     python narzedzia/plansze_objasniajace/tiktok_wnioski.py --koszty EMA9_VWAP BTCUSDT 5min
@@ -25,7 +32,7 @@ Użycie (z głównego folderu repo):
 from __future__ import annotations
 
 import math
-import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,7 +48,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
 import tiktok_zakonczenie as tz  # noqa: E402
-from tiktok_zakonczenie import (BG, DIM, EDGE, FPS, GR, GREY, H, RD, TILE, W, WH, YE, anton, cl, ease,  # noqa: E402
+from tiktok_zakonczenie import (BG, DIM, EDGE, FPS, GR, GREY, H, RD, TILE, W, WH, anton, cl, ease,  # noqa: E402
                                 inter, mix, napis, najazd, nowa, tytul)
 
 TIKTOK = ROOT / "nagrania" / "TikTok"
@@ -61,6 +68,9 @@ NAZWY = {
 SYMBOL = {"Bitcoin": "BTCUSD", "BTCUSDT": "BTCUSDT", "XAUUSD": "XAUUSD", "EURUSD": "EURUSD",
           "Brent": "BRENT", "US500": "US500"}
 CLOUD = "CloudMA_EMA30_74"
+SERIA_Z_NARRACJI = 84    # „Najdłuższa seria to aż 84 stratne pozycje z rzędu”
+TYSIACE = 1000           # „na niskich interwałach strategia robi tysiące wejść”
+PLIK_PODSUMOWANIA = re.compile(r"podsumowanie_(?P<s>.+)_(?P<start>\d{4}-\d{2}-\d{2})_(?P<koniec>\d{4}-\d{2}-\d{2})")
 
 
 def tf_label(tf: str) -> str:
@@ -71,9 +81,25 @@ def tf_label(tf: str) -> str:
     return tf
 
 
+def odmiana(n: int, jeden: str, kilka: str, wiele: str) -> str:
+    """1 pozycja, 84 pozycje, 85 pozycji (jak plansze.count_text)."""
+    n = int(n)
+    if n == 1:
+        return jeden
+    return kilka if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else wiele
+
+
 def liczba(x: float, miejsca=0) -> str:
     s = f"{x:,.{miejsca}f}".replace(",", " ").replace(".", ",")
     return s.replace("-", "−")
+
+
+def procent(x: float) -> str:
+    return f"{x:+.1f}%".replace(".", ",").replace("-", "−")
+
+
+def pf_tekst(pf: float) -> str:
+    return f"{pf:.2f}".replace(".", ",")
 
 
 # ================================================================ dane
@@ -82,77 +108,155 @@ def _csv(path):
 
 
 def podsumowania() -> pd.DataFrame:
-    """Wszystkie wiersze OK z podsumowań TikToka + kolumna strategia (folder)."""
+    """Wiersze OK z najnowszego podsumowania każdej strategii TikToka (+ strategia, start, koniec)."""
     rows = []
-    for folder in sorted(p for p in TIKTOK.iterdir() if p.is_dir() and p.name in NAZWY):
-        for f in sorted((folder / "wyniki").glob("podsumowanie_*.csv")):
-            df = _csv(f)
-            df = df[df.get("status", "OK") == "OK"].copy()
-            df["strategia"] = folder.name
-            df["plik"] = str(f)
-            rows.append(df)
+    for strategia in NAZWY:
+        folder = TIKTOK / strategia / "wyniki"
+        pliki = [p for p in folder.glob(f"podsumowanie_{strategia}_*.csv")
+                 if (m := PLIK_PODSUMOWANIA.fullmatch(p.stem)) and m["s"] == strategia]
+        if not pliki:
+            print(f"UWAGA: brak podsumowania {strategia} w {folder.relative_to(ROOT)}")
+            continue
+        plik = max(pliki, key=lambda p: p.stat().st_mtime)   # jak wyniki_animacja.wczytaj
+        if len(pliki) > 1:
+            print(f"{strategia}: {len(pliki)} {odmiana(len(pliki), 'podsumowanie', 'podsumowania', 'podsumowań')}"
+                  f", biorę najnowsze {plik.name}")
+        m = PLIK_PODSUMOWANIA.fullmatch(plik.stem)
+        df = _csv(plik)
+        if "status" in df.columns:
+            df = df[df["status"] == "OK"]
+        df = df.copy()
+        df["strategia"], df["start"], df["koniec"] = strategia, m["start"], m["koniec"]
+        rows.append(df)
     if not rows:
         sys.exit("Brak nagrania/TikTok/*/wyniki/podsumowanie_*.csv — odpal u siebie, gdzie są wyniki, "
                  "albo dodaj --testowe.")
-    return pd.concat(rows, ignore_index=True)
+    df = pd.concat(rows, ignore_index=True)
+    for k in ("trades", "win_rate_%", "profit_factor", "return_%", "seria_strat"):
+        if k not in df.columns:
+            sys.exit(f"W podsumowaniach brak kolumny {k} — przelicz strategie run_all_assets.py.")
+        df[k] = pd.to_numeric(df[k], errors="coerce")
+    return df
 
 
-def transakcje(strategia: str, asset: str, tf: str) -> pd.DataFrame:
-    pliki = sorted((TIKTOK / strategia / "wyniki").glob(f"*_{asset.replace(' ', '_')}_{tf}_*_transakcje.csv"))
-    if not pliki:
-        raise FileNotFoundError(f"brak *_{asset}_{tf}_*_transakcje.csv w {strategia}/wyniki/")
-    df = _csv(pliki[0])
-    df["exit_time"] = pd.to_datetime(df["exit_time"], utc=True, errors="coerce")
+def plik_transakcji(w) -> Path:
+    asset = str(w["asset"]).replace(" ", "_")
+    return TIKTOK / w["strategia"] / "wyniki" / \
+        f"{w['strategia']}_{asset}_{w['timeframe']}_{w['start']}_{w['koniec']}_transakcje.csv"
+
+
+def transakcje(w) -> pd.DataFrame:
+    path = plik_transakcji(w)
+    if not path.exists():
+        raise FileNotFoundError(f"brak {path.relative_to(ROOT)}")
+    df = _csv(path)
+    df["exit_time"] = pd.to_datetime(df["exit_time"], utc=True, format="mixed")
     return df.sort_values("exit_time", kind="stable").reset_index(drop=True)
 
 
-def krzywe(tr: pd.DataFrame, asset: str, start=10_000.0):
-    """(czasy, kapitał po kosztach, kapitał przed kosztami). Przed = bez prowizji i bez poślizgu,
-    przy tej samej wielkości pozycji względem kapitału (kapitalizacja od nowa)."""
+def zwrot_kosztow_na_jednostke(asset: str) -> float:
+    """Spread + poślizg na wejściu i wyjściu, w USD na jednostkę (prowizja jest osobno w CSV)."""
+    from narzedzia.binance_ticks import SPREAD
     from narzedzia.tick_config import SLIPPAGE_TICKS, TICK_SIZE
-    tick = TICK_SIZE.get(asset, 0.0) * SLIPPAGE_TICKS
+    return 2 * SLIPPAGE_TICKS * TICK_SIZE.get(asset, 0.0) + SPREAD.get(asset, 0.0)
+
+
+def krzywe(tr: pd.DataFrame, asset: str):
+    """(kapitał po kosztach, kapitał przed kosztami), oba od kapitału startowego, punkt na transakcję.
+    Po kosztach = kolumna capital z TickTestera. Przed kosztami = te same transakcje o tej samej wielkości
+    względem kapitału, bez prowizji (entry/exit_commission), poślizgu i spreadu (BTCUSDT): zwrot transakcji
+    (gross_pnl + spread i poślizg) / kapitał przed nią, składany od kapitału startowego."""
     net = tr["net_pnl"].to_numpy(float)
     po = tr["capital"].to_numpy(float)
-    przed_trans = po - net  # kapitał przed transakcją
-    brutto = tr["gross_pnl"].to_numpy(float) + 2 * tick * tr["quantity"].abs().to_numpy(float)
-    r = brutto / przed_trans
-    przed = start * np.cumprod(1 + r)
-    t = tr["exit_time"]
-    return t, np.concatenate([[start], po]), np.concatenate([[start], przed])
+    przed_trans = po - net                                  # kapitał przed transakcją
+    brutto = tr["gross_pnl"].to_numpy(float) + zwrot_kosztow_na_jednostke(asset) * tr["quantity"].abs().to_numpy(float)
+    r = np.divide(brutto, przed_trans, out=np.zeros_like(brutto), where=przed_trans > 0)
+    start = przed_trans[0]
+    return np.concatenate([[start], po]), np.concatenate([[start], start * np.cumprod(1 + r)])
 
 
-def kandydaci(df: pd.DataFrame) -> pd.DataFrame:
-    """Kombinacje do sceny kosztów: PF < 1, dużo transakcji; ocena = przepaść przed/po kosztach."""
-    out = []
-    for _, w in df.iterrows():
-        if w["trades"] < 500:
-            continue
+def kandydaci(df: pd.DataFrame, min_tr=500) -> pd.DataFrame:
+    """Kombinacje do sceny kosztów (co najmniej min_tr transakcji): wynik przed i po kosztach."""
+    out, brak = [], []
+    for i, w in df[df["trades"] >= min_tr].iterrows():
         try:
-            tr = transakcje(w["strategia"], w["asset"], w["timeframe"])
+            tr = transakcje(w)
         except FileNotFoundError:
+            brak.append(f"{w['strategia']} {w['asset']} {w['timeframe']}")
             continue
-        _, po, przed = krzywe(tr, w["asset"])
-        out.append({"strategia": w["strategia"], "asset": w["asset"], "timeframe": w["timeframe"],
+        po, przed = krzywe(tr, w["asset"])
+        out.append({"wiersz": i, "strategia": w["strategia"], "asset": w["asset"], "timeframe": w["timeframe"],
                     "trades": int(w["trades"]), "profit_factor": w["profit_factor"],
                     "po_kosztach_%": round((po[-1] / po[0] - 1) * 100, 1),
                     "przed_kosztami_%": round((przed[-1] / przed[0] - 1) * 100, 1)})
+    if brak:
+        print(f"bez pliku *_transakcje.csv (pominięte): {len(brak)} "
+              f"{odmiana(len(brak), 'kombinacja', 'kombinacje', 'kombinacji')}, np. {brak[0]}")
     k = pd.DataFrame(out)
     if k.empty:
-        sys.exit("Brak kombinacji z ≥500 transakcjami i plikiem *_transakcje.csv.")
-    k["przepasc"] = np.log((100 + k["przed_kosztami_%"]) / (100 + k["po_kosztach_%"]).clip(lower=0.01))
-    return k.sort_values(["przepasc"], ascending=False).reset_index(drop=True)
+        sys.exit(f"Brak kombinacji z co najmniej {min_tr} transakcjami i plikiem *_transakcje.csv.")
+    k["przepasc"] = np.log((100 + k["przed_kosztami_%"]).clip(lower=0.01)
+                           / (100 + k["po_kosztach_%"]).clip(lower=0.01))
+    return k.sort_values("przepasc", ascending=False).reset_index(drop=True)
 
 
 def wybierz_koszty(df, wybor):
+    """Wiersz podsumowania do sceny kosztów: --koszty S A TF albo BTCUSDT z PF < 1 i co najmniej
+    1000 transakcji, z największą różnicą przed/po kosztach."""
     if wybor:
+        if len(wybor) != 3:
+            sys.exit("--koszty STRATEGIA AKTYWO INTERWAŁ, np. --koszty EMA9_VWAP BTCUSDT 5min")
         s, a, tf = wybor
-        return s, a, tf
-    k = kandydaci(df)
-    btc = k[(k["asset"] == "BTCUSDT") & (k["profit_factor"] < 1)]
-    w = (btc if not btc.empty else k).iloc[0]
-    print(f"scena kosztów: {w['strategia']} {w['asset']} {w['timeframe']} "
-          f"({w['trades']} transakcji; inne: --kandydaci / --koszty)")
-    return w["strategia"], w["asset"], w["timeframe"]
+        m = df[(df["strategia"] == s) & (df["asset"] == a) & (df["timeframe"] == tf)]
+        if m.empty:
+            sys.exit(f"Nie ma {s} {a} {tf} w podsumowaniach (lista: --kandydaci).")
+        w = m.iloc[0]
+    else:
+        k = kandydaci(df)
+        dobre = k[(k["asset"] == "BTCUSDT") & (k["profit_factor"] < 1) & (k["trades"] >= TYSIACE)]
+        if dobre.empty:
+            print(f"UWAGA: brak BTCUSDT z PF < 1 i co najmniej {TYSIACE} transakcjami — biorę największą różnicę.")
+            dobre = k
+        w = df.loc[dobre.iloc[0]["wiersz"]]
+    print(f"scena kosztów: {w['strategia']} {w['asset']} {w['timeframe']} (inne: --kandydaci / --koszty)")
+    if w["asset"] != "BTCUSDT":
+        print("UWAGA: poza BTCUSDT krzywa „przed kosztami” ma jeszcze spread z danych "
+              "(odjęte są tylko prowizja i poślizg).")
+    if not (w["profit_factor"] < 1 and w["trades"] >= TYSIACE):
+        print(f"UWAGA: narracja mówi o tysiącach wejść i PF < 1, a tu {int(w['trades'])} transakcji, "
+              f"PF {pf_tekst(w['profit_factor'])}.")
+    return w
+
+
+# ---------------------------------------------------------------- kontrola zgodności
+def sprawdz(df: pd.DataFrame) -> bool:
+    """Wyniki z podsumowań kontra liczby w filmie (tiktok_zakonczenie.STRATEGIE, karty 1_mediany)."""
+    film = {s[0]: s for s in tz.STRATEGIE}
+    print("Kontrola z liczbami w filmie (na plusie, mediana Win Rate, mediana PF):")
+    ok = True
+    for strategia, nazwa in NAZWY.items():
+        d = df[df["strategia"] == strategia]
+        _, f_plus, f_n, f_wr, f_pf, _ = film[nazwa]
+        w_filmie = f"{f_plus}/{f_n}  WR {f_wr}%  PF {f_pf:.2f}"
+        if d.empty:
+            print(f"  INACZEJ  {nazwa:<28} brak wyników  | w filmie: {w_filmie}")
+            ok = False
+            continue
+        plus, n = int((d["return_%"] > 0).sum()), len(d)
+        wr, pf = f"{d['win_rate_%'].median():.0f}", f"{d['profit_factor'].median():.2f}"
+        w_danych = f"{plus}/{n}  WR {wr}%  PF {pf}"
+        zgodne = (plus, n, wr, pf) == (f_plus, f_n, str(f_wr), f"{f_pf:.2f}")
+        ok &= zgodne
+        print(f"  {'OK      ' if zgodne else 'INACZEJ '} {nazwa:<28} {w_danych:<24}"
+              + ("" if zgodne else f"| w filmie: {w_filmie}"))
+    plus, n = int((df["return_%"] > 0).sum()), len(df)
+    f_plus, f_n = sum(s[1] for s in tz.STRATEGIE), sum(s[2] for s in tz.STRATEGIE)
+    zgodne = (plus, n) == (f_plus, f_n)
+    ok &= zgodne
+    print(f"  {'OK      ' if zgodne else 'INACZEJ '} {'Razem':<28} {plus}/{n} na plusie"
+          + ("" if zgodne else f"  | w filmie: {f_plus}/{f_n}"))
+    print("Wszystko zgadza się z filmem." if ok else "UWAGA: dane różnią się od liczb w filmie (wyżej).")
+    return ok
 
 
 # ---------------------------------------------------------------- dane testowe (podgląd)
@@ -163,90 +267,129 @@ def dane_testowe():
         assets = ["BTCUSDT", "EURUSD"] if s == CLOUD else ["XAUUSD", "BTCUSDT", "EURUSD", "Brent", "US500"]
         for a in assets:
             for tf in (["15min", "1h", "4h"] if s == CLOUD else ["5min"]):
-                rows.append({"strategia": s, "asset": a, "timeframe": tf, "trades": 3000,
-                             "profit_factor": 0.8, "return_%": -40.0, "seria_strat": int(rnd.integers(10, 40))})
+                rows.append({"strategia": s, "asset": a, "timeframe": tf, "trades": 3000, "win_rate_%": 30.0,
+                             "profit_factor": 0.8, "return_%": -40.0, "seria_strat": int(rnd.integers(10, 40)),
+                             "start": "2021-01-01", "koniec": "2025-12-31"})
     df = pd.DataFrame(rows)
     df.loc[(df.strategia == "EMA9_VWAP") & (df.asset == "XAUUSD"), "seria_strat"] = 84
     cm = df.strategia == CLOUD
     df.loc[cm, ["return_%", "profit_factor"]] = [[-18.4, 0.88], [31.7, 1.24], [3.2, 1.03],
                                                 [-22.0, 0.84], [-9.5, 0.93], [-4.1, 0.97]]
-    # transakcje: lekki plus przed kosztami, prowizja zjada
+    # transakcje: lekki plus przed kosztami, koszty zjadają; gęściej na początku (oś czasu ≠ numer transakcji)
     n = 4200
     r_przed = rnd.normal(0.00012, 0.006, n)
     r_po = r_przed - 0.0004
     cap = 10_000 * np.cumprod(1 + r_po)
     before = np.concatenate([[10_000], cap[:-1]])
-    tr = pd.DataFrame({"exit_time": pd.date_range("2021-01-02", "2025-12-30", periods=n, tz="UTC"),
-                       "net_pnl": before * r_po, "gross_pnl": before * r_przed, "capital": cap,
-                       "quantity": 0.0})
-    return df, ("EMA9_VWAP", "BTCUSDT", "5min"), tr
+    t0, t1 = pd.Timestamp("2021-01-02", tz="UTC"), pd.Timestamp("2025-12-30", tz="UTC")
+    czas = t0 + (t1 - t0) * (np.sort(rnd.random(n)) ** 1.25)
+    tr = pd.DataFrame({"exit_time": czas, "net_pnl": before * r_po, "gross_pnl": before * r_przed,
+                       "capital": cap, "quantity": 0.0})
+    i = df.index[(df.strategia == "EMA9_VWAP") & (df.asset == "BTCUSDT")][0]
+    zyski, straty = tr.net_pnl[tr.net_pnl > 0].sum(), -tr.net_pnl[tr.net_pnl < 0].sum()
+    df.loc[i, ["trades", "profit_factor", "return_%"]] = [n, round(zyski / straty, 2), (cap[-1] / 10_000 - 1) * 100]
+    return df, df.loc[i], tr
 
 
 # ================================================================ 6. seria strat
 class Seria:
+    T0, LICZENIE = 0.5, 2.8   # kafelki i licznik: stałe tempo od 0,5 do 3,3 s
+
     def __init__(self, df):
-        w = df.loc[df["seria_strat"].astype(float).idxmax()]
+        s = df["seria_strat"]
+        w = df.loc[s.idxmax()]
         self.n = int(w["seria_strat"])
         self.podpis = (NAZWY[w["strategia"]], SYMBOL.get(w["asset"], w["asset"]), tf_label(w["timeframe"]))
-        print(f"najdłuższa seria: {self.n} — {' | '.join(self.podpis)}")
+        self.slowa = odmiana(self.n, "stratna pozycja z rzędu", "stratne pozycje z rzędu", "stratnych pozycji z rzędu")
+        okres = f" (od {w['seria_od']} do {w['seria_do']})" if {"seria_od", "seria_do"} <= set(w.index) else ""
+        print(f"najdłuższa seria: {self.n} — {' | '.join(self.podpis)}{okres}")
+        remis = df[s == self.n].drop(index=w.name)
+        if len(remis):
+            print("UWAGA: tyle samo strat z rzędu też w: " + ", ".join(
+                f"{NAZWY[r.strategia]} {SYMBOL.get(r.asset, r.asset)} {tf_label(r.timeframe)}"
+                for r in remis.itertuples()))
+        if self.n != SERIA_Z_NARRACJI:
+            print(f"UWAGA: w danych najdłuższa seria to {self.n}, a w narracji {SERIA_Z_NARRACJI}.")
+        # siatka: jeden kafelek = jedna stratna pozycja; największe kafelki, które mieszczą się nad licznikiem
+        best = None
+        for cols in range(1, self.n + 1):
+            rows = math.ceil(self.n / cols)
+            bok = min(46.0, 1500 / (cols * 1.26), 390 / (rows * 1.26))
+            if best is None or bok > best[0] + 1e-9:
+                best = (bok, cols, rows)
+        bok, self.cols, self.rows = best
+        self.s, self.gap = int(bok), int(round(bok * 0.26))
+        self.x0 = (W - (self.cols * self.s + (self.cols - 1) * self.gap)) / 2
+        self.y0 = 230
 
     def __call__(self, t, dur):
         im, d = nowa()
         tytul(d, "NAJDŁUŻSZA SERIA STRAT", t)
-        n = self.n
-        g = ease((t - 0.5) / 3.0)  # licznik 0,5–3,5 s
-        k = round(n * g)
-        # kafelki: jeden = jedna stratna pozycja
-        cols = 14 if n > 40 else 10
-        rows = math.ceil(n / cols)
-        s, gap = 46, 12
-        bw = cols * s + (cols - 1) * gap
-        x0, y0 = (W - bw) / 2, 230
+        n, s, gap = self.n, self.s, self.gap
+        krok = self.LICZENIE / n
+        k = 0 if t < self.T0 else min(n, int((t - self.T0) / krok) + 1)
+        a0 = ease(t / 0.5)
         for i in range(n):
-            x, y = x0 + (i % cols) * (s + gap), y0 + (i // cols) * (s + gap)
+            x, y = self.x0 + (i % self.cols) * (s + gap), self.y0 + (i // self.cols) * (s + gap)
             if i < k:
-                d.rounded_rectangle([x, y, x + s, y + s], radius=8, fill=RD)
+                b = cl((t - self.T0 - i * krok) / 0.12)
+                d.rounded_rectangle([x, y, x + s, y + s], radius=s // 6, fill=mix(TILE, RD, b))
             else:
-                d.rounded_rectangle([x, y, x + s, y + s], radius=8, outline=mix(BG, TILE, ease(t / 0.5)), width=2)
-        yb = y0 + rows * (s + gap) + 30
-        f = anton(200)
-        napis(d, (W / 2, yb), str(k), f, RD, ease((t - 0.4) / 0.3), "mt")
-        a = ease((t - 3.4) / 0.5)
-        napis(d, (W / 2, yb + 255), "stratnych pozycji z rzędu", inter(46, "Regular"), WH, a, "mt")
-        a = ease((t - 3.9) / 0.5)
-        napis(d, (W / 2, yb + 335), "   |   ".join(self.podpis), inter(38, "SemiBold"), GREY, a, "mt")
+                d.rounded_rectangle([x, y, x + s, y + s], radius=s // 6, outline=mix(BG, TILE, a0), width=2)
+        yb = self.y0 + self.rows * (s + gap) + 30
+        napis(d, (W / 2, yb), str(k), anton(200), RD, ease((t - self.T0 + 0.1) / 0.3), "mt")
+        koniec = self.T0 + self.LICZENIE
+        napis(d, (W / 2, yb + 255), self.slowa, inter(46, "Regular"), WH, ease((t - koniec - 0.1) / 0.5), "mt")
+        napis(d, (W / 2, yb + 335), "   |   ".join(self.podpis), inter(38, "SemiBold"), GREY,
+              ease((t - koniec - 0.6) / 0.5), "mt")
         return najazd(im, t, dur, 0.02)
 
 
 # ================================================================ 7. przed / po kosztach
 class Koszty:
-    def __init__(self, df, wybor, tr=None):
-        s, a, tf = wybor
-        if tr is None:
-            tr = transakcje(s, a, tf)
-        t, po, przed = krzywe(tr, a)
-        self.n_tr = len(tr)
-        wins = tr.loc[tr["net_pnl"] > 0, "net_pnl"].sum()
-        loss = -tr.loc[tr["net_pnl"] < 0, "net_pnl"].sum()
-        self.pf = wins / loss if loss else float("inf")
-        self.podpis = (NAZWY.get(s, s), SYMBOL.get(a, a), tf_label(tf))
-        # do ≤ 1200 punktów
-        idx = np.unique(np.linspace(0, len(po) - 1, min(1200, len(po))).astype(int))
+    X0, X1, Y0, Y1 = 260, 1450, 250, 840
+    RYSOWANIE = (0.6, 4.6)   # krzywe rysują się w stałym tempie po osi czasu
+
+    def __init__(self, w, tr):
+        po, przed = krzywe(tr, w["asset"])
+        self.n_tr, self.pf = int(w["trades"]), float(w["profit_factor"])
+        self.podpis = (NAZWY.get(w["strategia"], w["strategia"]), SYMBOL.get(w["asset"], w["asset"]),
+                       tf_label(w["timeframe"]))
+        # kontrola: CSV transakcji kontra podsumowanie (na planszy liczby z podsumowania, jak na kartach)
+        zyski = tr.loc[tr["net_pnl"] > 0, "net_pnl"].sum()
+        straty = -tr.loc[tr["net_pnl"] < 0, "net_pnl"].sum()
+        pf_csv = zyski / straty if straty else float("inf")
+        if len(tr) != self.n_tr or abs(pf_csv - self.pf) > 0.006:
+            print(f"UWAGA: CSV transakcji ({len(tr)} transakcji, PF {pf_csv:.2f}) różni się od podsumowania "
+                  f"({self.n_tr}, PF {self.pf:.2f}).")
+        ret = (po[-1] / po[0] - 1) * 100
+        if pd.notna(w.get("return_%")) and abs(ret - w["return_%"]) > 0.15:
+            print(f"UWAGA: kapitał z CSV transakcji {procent(ret)}, a wynik netto w podsumowaniu "
+                  f"{procent(w['return_%'])}.")
+        # oś X = czas testu (start i koniec z nazwy pliku), nie numer transakcji
+        t_start = pd.Timestamp(w["start"], tz="UTC")
+        t_kon = pd.Timestamp(w["koniec"], tz="UTC") + pd.Timedelta(days=1)
+        okres = t_kon - t_start
+        frac = np.concatenate([[0.0], ((tr["exit_time"] - t_start) / okres).to_numpy(float)]).clip(0, 1)
+        idx = np.unique(np.linspace(0, len(po) - 1, min(1500, len(po))).astype(int))
+        self.x = self.X0 + (self.X1 - self.X0) * frac[idx]
         self.po, self.przed = po[idx], przed[idx]
-        czasy = pd.concat([pd.Series([t.iloc[0]]), t], ignore_index=True).iloc[idx]
-        self.lata = czasy.dt.year.to_numpy()
-        lo = min(self.po.min(), self.przed.min(), 10_000)
-        hi = max(self.po.max(), self.przed.max(), 10_000)
+        self.start = po[0]
+        lo = min(self.po.min(), self.przed.min(), self.start)
+        hi = max(self.po.max(), self.przed.max(), self.start)
         pad = (hi - lo) * 0.08
         self.lo, self.hi = lo - pad, hi + pad
-        self.X0, self.X1, self.Y0, self.Y1 = 260, 1450, 250, 840
+        self.lata = []
+        for rok in range(t_start.year, t_kon.year + 1):
+            a = max(pd.Timestamp(f"{rok}-01-01", tz="UTC"), t_start)
+            b = min(pd.Timestamp(f"{rok + 1}-01-01", tz="UTC"), t_kon)
+            if (b - a) / okres > 0.04:   # podpis roku na środku jego odcinka osi
+                self.lata.append((rok, self.X0 + (self.X1 - self.X0) * ((a + (b - a) / 2 - t_start) / okres)))
         print(f"koszty: {' | '.join(self.podpis)}: {self.n_tr} transakcji, PF {self.pf:.2f}, "
-              f"przed {przed[-1]:.0f} / po {po[-1]:.0f} USD")
+              f"przed kosztami {przed[-1]:.0f} USD, po kosztach {po[-1]:.0f} USD")
 
-    def xy(self, i, v):
-        x = self.X0 + (self.X1 - self.X0) * i / (len(self.po) - 1)
-        y = self.Y1 - (self.Y1 - self.Y0) * (v - self.lo) / (self.hi - self.lo)
-        return x, y
+    def y(self, v):
+        return self.Y1 - (self.Y1 - self.Y0) * (np.asarray(v) - self.lo) / (self.hi - self.lo)
 
     def __call__(self, t, dur):
         im, d = nowa()
@@ -254,39 +397,35 @@ class Koszty:
         a0 = ease((t - 0.2) / 0.5)
         napis(d, (W / 2, 150), "   |   ".join(self.podpis), inter(34, "SemiBold"), GREY, a0, "mt")
         fs = inter(24, "Regular")
-        # siatka: poziom startowy i lata
-        y10 = self.xy(0, 10_000)[1]
+        y0 = float(self.y(self.start))
         for x in range(self.X0, self.X1, 24):
-            d.line([x, y10, x + 12, y10], fill=mix(BG, DIM, a0), width=2)
-        napis(d, (self.X0 - 20, y10), "10 000 USD", fs, GREY, a0, "rm")
-        for j in range(1, len(self.lata)):
-            if self.lata[j] != self.lata[j - 1] or j == 1:
-                x = self.xy(j, 0)[0]
-                napis(d, (x, self.Y1 + 24), str(self.lata[j]), fs, GREY, a0, "mt")
-        # krzywe rysują się w stałym tempie 0,6–4,6 s
-        g = cl((t - 0.6) / 4.0)
-        n = max(2, int(len(self.po) * g))
-        if g > 0:
-            pp = [self.xy(i, v) for i, v in enumerate(self.przed[:n])]
-            pk = [self.xy(i, v) for i, v in enumerate(self.po[:n])]
+            d.line([x, y0, x + 12, y0], fill=mix(BG, DIM, a0), width=2)
+        napis(d, (self.X0 - 20, y0), f"{liczba(self.start)} USD", fs, GREY, a0, "rm")
+        for rok, x in self.lata:
+            napis(d, (x, self.Y1 + 24), str(rok), fs, GREY, a0, "mt")
+        g = cl((t - self.RYSOWANIE[0]) / (self.RYSOWANIE[1] - self.RYSOWANIE[0]))
+        n = int(np.searchsorted(self.x, self.X0 + (self.X1 - self.X0) * g, side="right"))
+        if g > 0 and n >= 2:
+            xs = self.x[:n].tolist()
+            pp = list(zip(xs, self.y(self.przed[:n]).tolist()))
+            pk = list(zip(xs, self.y(self.po[:n]).tolist()))
             d.line(pp, fill=WH, width=5, joint="curve")
             d.line(pk, fill=RD, width=5, joint="curve")
             for (x, y), k in ((pp[-1], WH), (pk[-1], RD)):
                 d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=k)
-            a = ease((t - 4.6) / 0.4)
-            fl = inter(32, "SemiBold")
+            a = ease((t - self.RYSOWANIE[1]) / 0.4)
+            fl, fz = inter(32, "SemiBold"), anton(48)
             yp, yk = pp[-1][1], pk[-1][1]
             if abs(yp - yk) < 110:  # podpisy nie nachodzą
                 m = (yp + yk) / 2
                 yp, yk = (m - 55, m + 55) if yp <= yk else (m + 55, m - 55)
-            fz = anton(48)
             for yy, opis, v, k in ((yp, "przed kosztami", self.przed[-1], WH), (yk, "po kosztach", self.po[-1], RD)):
                 napis(d, (self.X1 + 34, yy - 4), opis, fl, k, a, "ls")
                 napis(d, (self.X1 + 34, yy + 4), f"{liczba(v)} USD", fz, k, a, "lt")
-        a = ease((t - 5.0) / 0.5)
+        a = ease((t - self.RYSOWANIE[1] - 0.4) / 0.5)
         f = anton(64)
-        lewy = f"{liczba(self.n_tr)} transakcji"
-        prawy = f"Profit Factor {self.pf:.2f}".replace(".", ",")
+        lewy = f"{liczba(self.n_tr)} {odmiana(self.n_tr, 'transakcja', 'transakcje', 'transakcji')}"
+        prawy = f"Profit Factor {pf_tekst(self.pf)}"
         sep = "     |     "
         wl, ws, wp = (d.textlength(s, font=f) for s in (lewy, sep, prawy))
         xs = (W - wl - ws - wp) / 2
@@ -298,18 +437,23 @@ class Koszty:
 
 # ================================================================ 8. Cloud MA
 class Cloud:
+    PODSWIETLENIE = 2.4   # od tej chwili kombinacje na plusie się podświetlają, reszta przygasa
+    PULS = 2.0            # s, jeden puls poświaty najlepszej kombinacji
+
     def __init__(self, df):
         c = df[df["strategia"] == CLOUD]
         if c.empty:
             sys.exit("Brak podsumowania Cloud MA (nagrania/TikTok/CloudMA_EMA30_74/wyniki/).")
         self.assets = list(dict.fromkeys(c["asset"]))
-        self.tfs = list(dict.fromkeys(c["timeframe"]))
+        self.tfs = sorted(dict.fromkeys(c["timeframe"]), key=pd.to_timedelta)
         self.w = {(r["asset"], r["timeframe"]): (float(r["return_%"]), float(r["profit_factor"]))
                   for _, r in c.iterrows()}
-        plus = [k for k, v in self.w.items() if v[0] > 0]
+        plus = sorted((k for k, v in self.w.items() if v[0] > 0), key=lambda k: -self.w[k][0])
         self.plus = len(plus)
-        self.naj = max(plus, key=lambda k: self.w[k][0]) if plus else None
-        print(f"Cloud MA: {self.plus}/{len(self.w)} na plusie, najlepsza {self.naj}")
+        self.naj = plus[0] if plus else None
+        print(f"Cloud MA: {self.plus}/{len(self.w)} na plusie: " + (", ".join(
+            f"{SYMBOL.get(a, a)} {tf_label(tf)} {procent(self.w[(a, tf)][0])} (PF {self.w[(a, tf)][1]:.2f})"
+            for a, tf in plus) or "żadna"))
         self._glow = None
 
     def __call__(self, t, dur):
@@ -324,31 +468,28 @@ class Cloud:
             x = X0 + j * (CW + G)
             napis(d, (x + CW / 2, Y0 - 40), SYMBOL.get(asset, asset), anton(60), WH, a, "ms")
         fv, fp = anton(64), inter(28, "Regular")
+        T = self.PODSWIETLENIE
         glow = None
         for i, tf in enumerate(self.tfs):
             y = Y0 + i * (CH + G)
             napis(d, (L + LW / 2, y + CH / 2), tf_label(tf), anton(54), WH, a, "mm")
             for j, asset in enumerate(self.assets):
-                x = X0 + j * (CW + G)
-                k = i * n + j
-                b = ease((t - 0.6 - k * 0.2) / 0.4)
                 if (asset, tf) not in self.w:
                     continue
+                x = X0 + j * (CW + G)
+                b = ease((t - 0.6 - (i * n + j) * 0.2) / 0.4)
                 ret, pf = self.w[(asset, tf)]
                 kol = tz.pf_kolor(pf)
                 plus = ret > 0
-                # podświetlenie kombinacji na plusie od 2,4 s, najlepsza mocniej
-                p = ease((t - 2.4) / 0.6) if plus else 0
                 naj = (asset, tf) == self.naj
+                p = ease((t - T) / 0.6) if plus else 0
                 fc = mix(BG, TILE, b) if not plus else mix(mix(BG, TILE, b), mix(BG, kol, 0.22 if naj else 0.10), p)
                 ec = mix(BG, EDGE, b) if not plus else mix(mix(BG, EDGE, b), kol, p)
                 d.rounded_rectangle([x, y, x + CW, y + CH], radius=18, fill=fc, outline=ec,
                                     width=2 if not plus else (6 if naj else 3))
-                dim = 1.0 if plus or t < 2.4 else 1 - 0.55 * ease((t - 2.4) / 0.6)
-                s = f"{'+' if ret > 0 else ''}{ret:.1f}%".replace(".", ",").replace("-", "−")
-                napis(d, (x + CW / 2, y + CH / 2 - 14), s, fv, mix(BG, kol, dim), b, "mm")
-                napis(d, (x + CW / 2, y + CH / 2 + 46), f"PF {pf:.2f}".replace(".", ","), fp,
-                      mix(BG, GREY, dim), b, "mm")
+                dim = 1.0 if plus or t < T else 1 - 0.55 * ease((t - T) / 0.6)
+                napis(d, (x + CW / 2, y + CH / 2 - 14), procent(ret), fv, mix(BG, kol, dim), b, "mm")
+                napis(d, (x + CW / 2, y + CH / 2 + 46), f"PF {pf_tekst(pf)}", fp, mix(BG, GREY, dim), b, "mm")
                 if naj and p > 0:
                     glow = (x, y, kol, p)
         if glow:
@@ -357,24 +498,23 @@ class Cloud:
                 m = Image.new("L", (W, H), 0)
                 ImageDraw.Draw(m).rounded_rectangle([x, y, x + CW, y + CH], radius=18, outline=255, width=14)
                 self._glow = m.filter(ImageFilter.GaussianBlur(18))
-            puls = 0.55 + 0.45 * math.sin(max(0.0, t - 2.4) * 2 * math.pi / 2.0 - math.pi / 2) ** 2 \
-                if t > 3.0 else 1.0
+            # puls bez skoku: pełna poświata do T+0,6 s, potem łagodnie 100% → 55% → 100% co PULS s
+            puls = 1.0 if t < T + 0.6 else 0.55 + 0.45 * math.cos(math.pi * (t - T - 0.6) / self.PULS) ** 2
             warstwa = Image.new("RGB", (W, H), kol)
             im = Image.composite(warstwa, im, self._glow.point(lambda v: int(v * 0.6 * p * puls)))
             d = ImageDraw.Draw(im)
             ret, pf = self.w[self.naj]
-            s = f"{'+' if ret > 0 else ''}{ret:.1f}%".replace(".", ",")
-            napis(d, (x + CW / 2, y + CH / 2 - 14), s, fv, tz.pf_kolor(pf), 1, "mm")
-            napis(d, (x + CW / 2, y + CH / 2 + 46), f"PF {pf:.2f}".replace(".", ","), fp, GREY, 1, "mm")
+            napis(d, (x + CW / 2, y + CH / 2 - 14), procent(ret), fv, kol, 1, "mm")
+            napis(d, (x + CW / 2, y + CH / 2 + 46), f"PF {pf_tekst(pf)}", fp, GREY, 1, "mm")
         a = ease((t - 3.0) / 0.5)
-        f = anton(110)
+        f, fz = anton(110), inter(44, "Regular")
         yb = Y0 + len(self.tfs) * (CH + G) + 60
-        lewy, prawy = f"{self.plus}", f" / {len(self.w)}"
+        lewy, prawy, slowa = f"{self.plus}", f" / {len(self.w)}", "na plusie"
         wl, wp = d.textlength(lewy, font=f), d.textlength(prawy, font=f)
-        xs = (W - wl - wp - 30 - d.textlength("na plusie", font=inter(44, "Regular"))) / 2
+        xs = (W - wl - wp - 30 - d.textlength(slowa, font=fz)) / 2
         napis(d, (xs, yb), lewy, f, tz.plus_kolor(self.plus, len(self.w)), a, "lt")
         napis(d, (xs + wl, yb), prawy, f, WH, a, "lt")
-        napis(d, (xs + wl + wp + 30, yb + 68), "na plusie", inter(44, "Regular"), WH, a, "lm")
+        napis(d, (xs + wl + wp + 30, yb + 68), slowa, fz, WH, a, "lm")
         return im
 
 
@@ -423,7 +563,7 @@ def zapisz(path_base: Path, fn, dur, tylko_png):
             [tz.ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
              "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-crf", "16",
              "-preset", "medium", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
-             "-color_trc", "bt709", str(mp4)], stdin=subprocess.PIPE)
+             "-color_trc", "bt709", "-color_range", "tv", str(mp4)], stdin=subprocess.PIPE)
         for k in range(int(dur * FPS)):
             p.stdin.write(fn(k / FPS, dur).convert("RGB").tobytes())
             if k % FPS == 0:
@@ -442,18 +582,29 @@ def main():
     wybor = None
     if "--koszty" in argv:
         i = argv.index("--koszty")
-        wybor = tuple(argv[i + 1:i + 4])
+        wybor = tuple(a for a in argv[i + 1:i + 4] if not a.startswith("--"))
     if testowe:
-        df, wybor_t, tr = dane_testowe()
+        df, wiersz_test, tr_test = dane_testowe()
     else:
-        df, tr = podsumowania(), None
+        df = podsumowania()
+        sprawdz(df)
     if "--kandydaci" in argv:
         with pd.option_context("display.width", 200, "display.max_rows", 200):
-            print(kandydaci(df).drop(columns="przepasc"))
+            print(kandydaci(df).drop(columns=["wiersz", "przepasc"]))
+        return
+
+    def koszty():
+        w = wiersz_test if testowe else wybierz_koszty(df, wybor)
+        return Koszty(w, tr_test if testowe else transakcje(w))
+
+    if "--sprawdz" in argv:   # same liczby i wybory, bez renderu
+        Seria(df)
+        Cloud(df)
+        koszty()
         return
     sceny = {
         "6_seria_strat": (lambda: Seria(df), 6.0),
-        "7_koszty": (lambda: Koszty(df, wybor_t if testowe else wybierz_koszty(df, wybor), tr), 8.0),
+        "7_koszty": (koszty, 8.0),
         "8_cloud_ma": (lambda: Cloud(df), 7.0),
         "9_checklista": (lambda: checklista, 6.0),
     }

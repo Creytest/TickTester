@@ -15,7 +15,7 @@ Użycie (najpierw badanie):
     python narzedzia/plansze_objasniajace/rynki_moneta_animacja.py
 Podgląd bez danych (47 rynków z wymyślonymi wynikami):
     python narzedzia/plansze_objasniajace/rynki_moneta_animacja.py --sztuczne
-Tylko PNG, bez wideo: dopisz --png.
+Tylko PNG, bez wideo: dopisz --png. Po angielsku: dopisz --lang en (zapis do nagrania/Trend_ENG/).
 
 Wideo wymaga ffmpeg: w PATH albo `pip install imageio-ffmpeg`.
 """
@@ -30,6 +30,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/Trend_ENG/wyniki_animacja_rynki/)
 from tiktok_plansze import BG, FG, GREEN, RED, GREY, DIM, TITLE_FONT  # noqa: E402
 import matplotlib  # noqa: E402
 
@@ -44,7 +45,10 @@ from analizy import event_study_trend as ets  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WYNIKI = ROOT / "nagrania" / "Trend" / "wyniki_event_study_szeroki"
-OUT = ROOT / "nagrania" / "Trend" / "wyniki_animacja_rynki"
+OUT = jezyk.sciezka(ROOT / "nagrania" / "Trend" / "wyniki_animacja_rynki")
+if jezyk.EN:
+    import jezyk_en_trend
+    jezyk.dodaj_slownik(jezyk_en_trend.DOKLADNE, jezyk_en_trend.WZORCE, jezyk_en_trend.FRAGMENTY)
 FPS = 30
 # RGB → YUV wg BT.709 i oznaczenie pliku jako BT.709. Bez tego ffmpeg liczy BT.601,
 # a DaVinci/odtwarzacze czytają HD jako BT.709 — czerwony #FF3B30 robi się pomarańczowy.

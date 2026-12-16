@@ -724,6 +724,66 @@ def a_cytaty(D):
     return sc, update, 8.5
 
 
+POJEDYNEK = (54.0, 55.0)   # trafienia: podręcznik (A-B-C) i moneta; nadpisz liczbami z TV: --pojedynek 54.2,55.1
+
+
+def a_pojedynek(D):
+    """Pierwszy kadr odcinka: podręcznik kontra rzut monetą na tym samym wykresie. Wykres i rozmieszczenie
+    wejść to ilustracja, procenty z TV (złoto D1, Tylko long) podajesz flagą --pojedynek."""
+    p_abc, p_mon = POJEDYNEK
+    sc = Scena()
+    ax = sc.ax
+    N, n_tr = 400, 41
+    rng = np.random.default_rng(17)
+    r = rng.normal(0.0009, 0.012, N)
+    cena = np.exp(np.cumsum(r))
+    L = [(0.55, 7.65), (8.35, 15.45)]
+    ax.plot([W / 2, W / 2], [0.9, 8.7], color=DIM, lw=2)
+    lo, hi = cena.min(), cena.max()
+    fy = lambda v: 3.0 + 3.9 * (np.asarray(v) - lo) / (hi - lo)  # noqa: E731
+    T0, T1 = 0.5, 7.0
+    strony = []
+    for k, ((X0, X1), tyt, pct) in enumerate(zip(L, ["PODRĘCZNIK", "RZUT MONETĄ"], [p_abc, p_mon])):
+        fx = lambda d, X0=X0, X1=X1: X0 + (X1 - X0) * np.asarray(d) / (N - 1)  # noqa: E731
+        sc.tekst((X0 + X1) / 2, 8.15, tyt, 52)
+        sc.tekst((X0 + X1) / 2, 7.5, "trend A-B-C, kupuję po zamknięciu nad B" if k == 0
+                 else "orzeł = kupuję, dzień wejścia losowy", 22, GREY, "Inter")
+        linia = Linia(ax, fx(np.arange(N)), fy(cena), color=FG, lw=2.4, zorder=3)
+        wej = np.sort(rng.choice(np.arange(10, N - 10), n_tr, replace=False))
+        wygr = int(round(pct / 100 * n_tr))
+        wynik_ = np.zeros(n_tr, bool)
+        wynik_[rng.choice(n_tr, wygr, replace=False)] = True
+        kropki = ax.scatter([], [], s=70, zorder=5, linewidths=0)
+        licz = sc.tekst((X0 + X1) / 2, 2.45, "", 34, GREY)
+        duzy = sc.tekst((X0 + X1) / 2, 1.35, f"{pl(pct, 0 if pct == int(pct) else 1)}%", 96,
+                        GREEN if k == 1 else FG, alpha=0)
+        strony.append(dict(fx=fx, linia=linia, wej=wej, w=wynik_, kropki=kropki, licz=licz, duzy=duzy, k=k))
+    sc.tekst(W / 2, 0.25, "ilustracja · wyniki: złoto D1, tylko long, ten sam stop loss i take profit", 16, GREY,
+             "Inter")
+
+    def update(t):
+        u = lin(t, T0, T1)
+        dzien = u * (N - 1)
+        for st in strony:
+            st["linia"].do(u)
+            ok = st["wej"] + 6 <= dzien                     # wynik widać kilka świec po wejściu
+            e = st["wej"][ok]
+            if ok.any():
+                st["kropki"].set_offsets(np.column_stack([st["fx"](e), fy(cena[e])]))
+                st["kropki"].set_facecolors([GREEN if v else RED for v in st["w"][ok]])
+            else:
+                st["kropki"].set_offsets(np.empty((0, 2)))
+            n, wy = int(ok.sum()), int(st["w"][ok].sum())
+            st["licz"].set_text(f"TRAFIONE: {wy} Z {n}" if n else "")
+            st["licz"].set_alpha(1 - 0.6 * gladko(t, 7.4, 7.9))
+            a = gladko(t, 7.4 + 0.5 * st["k"], 7.9 + 0.5 * st["k"])
+            st["duzy"].set_alpha(a)
+            if st["k"] == 1:
+                st["duzy"].set_fontsize(96 * (1 + 0.12 * np.sin(np.pi * lin(t, 7.9, 8.4))))
+
+    return sc, update, 10.5
+
+
 def a_tytul(D):
     sc = Scena()
     size, gap, y = 150, 0.5, 4.25
@@ -3112,6 +3172,8 @@ def rozpiska_przewijanie(D):
 
 Anim = namedtuple("Anim", "nazwa fn gdzie dane alfa", defaults=("", False))
 SCENY = [
+    Anim("0_00_pojedynek", a_pojedynek, "0. Pierwszy kadr odcinka: podręcznik kontra rzut monetą, liczniki trafień, "
+         "moneta kończy wyżej. Procenty z TV: --pojedynek 54.2,55.1 (bez flagi 54 i 55)"),
     Anim("0_01_cytaty", a_cytaty, "0. Pierwsze zdanie: trzy cytaty pisane na czarnym tle"),
     Anim("0_02_tytul", a_tytul, "0. Po zagadce A/B, zamiast tytułu: TREND : MONETA"),
     Anim("1_01_cytat_ksiazki", a_cytat_ksiazki, "1. „Podręcznik ujmuje to tak…”: cytat z Murphy'ego, s. 25"),
@@ -3302,6 +3364,10 @@ def main():
         lista()
         return
     SZTUCZNE = "--sztuczne" in flagi
+    global POJEDYNEK
+    for f in flagi:
+        if f.startswith("--pojedynek="):
+            POJEDYNEK = tuple(float(x.replace(",", ".")) for x in f.split("=", 1)[1].split(";" if ";" in f else ","))
     VIDEO = "--png" not in flagi
     if VIDEO and not ffmpeg_ok():
         sys.exit("Brak ffmpeg. Zainstaluj: pip install imageio-ffmpeg (albo dopisz --png).")

@@ -29,6 +29,11 @@ DOKLADNE = {
         "John J. Murphy, “Technical Analysis of the Financial Markets”",
     "dołek": "low",
     "TREND WZROSTOWY": "UPTREND",
+    "PODRĘCZNIK": "TEXTBOOK",
+    "trend A-B-C, kupuję po zamknięciu nad B": "A-B-C trend, buy on a close above B",
+    "orzeł = kupuję, dzień wejścia losowy": "heads = buy, random entry day",
+    "ilustracja · wyniki: złoto D1, tylko long, ten sam stop loss i take profit":
+        "illustration · results: gold D1, longs only, same stop loss and take profit",
     "wyższy szczyt": "higher high",
     "szczyt": "high",
     "wyższy dołek": "higher low",

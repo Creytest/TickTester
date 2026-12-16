@@ -10,6 +10,10 @@ Użycie:
     python narzedzia/plansze_objasniajace/trend_animacje.py --lista
     python narzedzia/plansze_objasniajace/trend_animacje.py --sztuczne   # podgląd na wymyślonych danych
     python narzedzia/plansze_objasniajace/trend_animacje.py --png        # tylko ostatnie klatki, bez wideo
+    python narzedzia/plansze_objasniajace/trend_animacje.py --lang en    # po angielsku → nagrania/Trend_ENG/ (te same nazwy)
+    python narzedzia/plansze_objasniajace/trend_eng.py                   # cała wersja ENG (quiz, rynki, animacje) naraz
+Efekty pod skrypt 16.12 (podświetlenia, wyszarzenia, podkreślenia, przekreślenia, najazdy na ostatnią klatkę)
+są osobnymi plikami z nowymi nazwami (0_02a…, 3_04a/b, 4_14a/b, *_najazd, 5_05–5_08): starych nazw nie ruszamy.
 Zapis: nagrania/Trend/wyniki_animacje_odcinka/ (z --sztuczne: podfolder sztuczne/). Ponowne uruchomienie
 nadpisuje pliki pod tymi samymi nazwami, więc ścieżki w montażu zostają.
 Animacje do nakładania na inne ujęcie (oznaczone „alfa” w --lista) mają też <nazwa>_alfa.mov
@@ -32,9 +36,11 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jezyk  # noqa: E402  (--lang en: napisy po angielsku, zapis do nagrania/Trend_ENG/)
+
 ARGV = sys.argv[1:]
 sys.argv = sys.argv[:1]      # tiktok_plansze czyta sys.argv[1] przy imporcie (folder zapisu)
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np  # noqa: E402
@@ -55,7 +61,10 @@ from analizy import event_study_trend as ets  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TREND = ROOT / "nagrania" / "Trend"
-OUT = TREND / "wyniki_animacje_odcinka"
+OUT = jezyk.sciezka(TREND / "wyniki_animacje_odcinka")   # po angielsku: nagrania/Trend_ENG/wyniki_animacje_odcinka/
+if jezyk.EN:
+    import jezyk_en_trend
+    jezyk.dodaj_slownik(jezyk_en_trend.DOKLADNE, jezyk_en_trend.WZORCE, jezyk_en_trend.FRAGMENTY)
 SUMMARY_5 = TREND / "wyniki_event_study" / "summary.csv"
 SUMMARY_SZ = TREND / "wyniki_event_study_szeroki" / "summary.csv"
 TSMOM_DIR = TREND / "wyniki_tsmom"
@@ -166,7 +175,7 @@ class Scena:
 
     def szer(self, s: str, size: float, font: str = TITLE_FONT, weight: str = "normal") -> float:
         """Szerokość napisu w jednostkach sceny (spacje na końcu też się liczą)."""
-        key = (s, size, font, weight)
+        key = (s, size, font, weight, jezyk._SUROWO[0] > 0)
         if key not in self._szer:
             if not s:
                 self._szer[key] = 0.0
@@ -200,22 +209,25 @@ class Napis:
     def __init__(self, sc: Scena, x, y, czesci, size, font=TITLE_FONT, weight="normal", ha="center"):
         if isinstance(czesci, str):
             czesci = [(czesci, FG)]
+        czesci = [(jezyk.tr(s), col) for s, col in czesci]   # po angielsku: tłumaczenie całych części, potem bez słownika
         self.sc, self.size, self.font, self.weight, self.y = sc, size, font, weight, y
         self.full = "".join(s for s, _ in czesci)
-        self.w = sc.szer(self.full, size, font, weight)
-        self.x0 = x - self.w / 2 if ha == "center" else x if ha == "left" else x - self.w
-        self.parts = []
-        off = 0
-        for s, col in czesci:
-            xs = self.x0 + sc.szer(self.full[:off], size, font, weight)
-            self.parts.append((sc.tekst(xs, y, "", size, col, font, weight, ha="left", va="baseline"), s, off))
-            off += len(s)
+        with jezyk.surowo():
+            self.w = sc.szer(self.full, size, font, weight)
+            self.x0 = x - self.w / 2 if ha == "center" else x if ha == "left" else x - self.w
+            self.parts = []
+            off = 0
+            for s, col in czesci:
+                xs = self.x0 + sc.szer(self.full[:off], size, font, weight)
+                self.parts.append((sc.tekst(xs, y, "", size, col, font, weight, ha="left", va="baseline"), s, off))
+                off += len(s)
         self.n = off
 
     def pokaz(self, k: int, alpha: float = 1.0) -> None:
-        for t, s, off in self.parts:
-            t.set_text(s[:max(0, min(len(s), k - off))])
-            t.set_alpha(alpha)
+        with jezyk.surowo():
+            for t, s, off in self.parts:
+                t.set_text(s[:max(0, min(len(s), k - off))])
+                t.set_alpha(alpha)
 
     def pisz(self, t: float, t0: float, cps: float = 20.0, alpha: float = 1.0) -> int:
         k = 0 if t < t0 else min(self.n, int((t - t0) * cps) + 1)
@@ -226,7 +238,8 @@ class Napis:
         return t0 + self.n / cps
 
     def x_po(self, k: int) -> float:
-        return self.x0 + self.sc.szer(self.full[:k], self.size, self.font, self.weight)
+        with jezyk.surowo():
+            return self.x0 + self.sc.szer(self.full[:k], self.size, self.font, self.weight)
 
     def kolor(self, col) -> None:
         for t, _, _ in self.parts:
@@ -335,15 +348,20 @@ def zakres_pct(*wartosci, min_lo=40.0, min_hi=60.0, krok=5.0, zapas=2.0):
 
 
 def zawijaj(sc: Scena, tekst: str, size, max_w, font=TITLE_FONT, weight="normal") -> list:
+    """Łamie tekst na linie (po angielsku: najpierw tłumaczy cały tekst, potem łamie)."""
+    tekst = jezyk.tr(tekst)
     lines, cur = [], ""
-    for word in tekst.split():
-        cand = f"{cur} {word}".strip()
-        if cur and sc.szer(cand, size, font, weight) > max_w:
-            lines.append(cur)
-            cur = word
-        else:
-            cur = cand
-    return lines + [cur]
+    with jezyk.surowo():
+        for word in tekst.split():
+            cand = f"{cur} {word}".strip()
+            if cur and sc.szer(cand, size, font, weight) > max_w:
+                lines.append(cur)
+                cur = word
+            else:
+                cur = cand
+    lines.append(cur)
+    jezyk._WYJSCIA.update(lines)       # linie są już przetłumaczone
+    return lines
 
 
 class Linia:
@@ -1005,16 +1023,18 @@ def a_trend_czy_schody(D):
     sc = Scena()
     size, y = 150, 3.95
     sc_panel = sc.panel(1.0, 3.4, 14.0, 2.65, BG, alpha=0, r=0.3, ec=DIM, lw=2, zorder=1)
-    slowa = [("TREND", GREEN), (" CZY", GREY), (" SCHODY?", FG)]
-    full = "".join(s for s, _ in slowa)
-    x0 = W / 2 - sc.szer(full, size) / 2
-    teksty, off = [], ""
-    for s, col in slowa:
-        word = s.strip()
-        xs = x0 + sc.szer(off + s[:len(s) - len(s.lstrip())], size)
-        xc = xs + sc.szer(word, size) / 2
-        teksty.append(sc.tekst(xc, y, word, size, col, va="baseline", alpha=0, zorder=2))
-        off += s
+    slowa = [(jezyk.tr(w), col) for w, col in [("TREND", GREEN), ("CZY", GREY), ("SCHODY?", FG)]]
+    with jezyk.surowo():                          # słowa już przetłumaczone, mierzone bez słownika
+        spacja = sc.szer("TREND X", 150) - sc.szer("TRENDX", 150)
+        szer_slow = lambda sz: sum(sc.szer(w, sz) for w, _ in slowa) + 2 * spacja * sz / 150  # noqa: E731
+        if szer_slow(size) > 13.4:               # po angielsku „TREND OR ESCALATOR?” jest dłuższe
+            size *= 13.4 / szer_slow(size)
+        xs = W / 2 - szer_slow(size) / 2
+        teksty = []
+        for w, col in slowa:
+            ww = sc.szer(w, size)
+            teksty.append(sc.tekst(xs + ww / 2, y, w, size, col, va="baseline", alpha=0, zorder=2))
+            xs += ww + spacja * size / 150
 
     def update(t):
         sc_panel.set_alpha(0.92 * gladko(t, 0.0, 0.3))
@@ -1514,7 +1534,9 @@ def a_rzuty_wykres(D):
     return sc, update, T0 + KROK * (mw.N_DNI - 1) + 2.4
 
 
-def a_pas(D):
+def a_pas(D, wariant: str = ""):
+    """wariant "": całość. "chmura": tylko kropki i szary pas (bez złota), na „Na każdym z tych wykresów…”.
+    "zloto": start od gotowej chmury z pasem, kropka złota, podkreślony pas i pieczątka werdyktu na „Remis.”."""
     row = wiersz(D.s5(), ZLOTO_5)
     w = wynik(row)
     n = max(int(row["zdarzenia"]), 1)
@@ -1567,11 +1589,30 @@ def a_pas(D):
     xt = float(fx(w.wynik))
     trend, = ax.plot([], [], color=KROPKA[w.stan], lw=4, zorder=5, solid_capstyle="round")
     trend_txt = sc.tekst(xt, 6.6, f"TREND: {pl(w.wynik)}%", 44, KROPKA[w.stan], alpha=0, zorder=6)
-    st, c_ = STEMPEL[w.stan]
-    stamp = Pieczatka(sc, xt + sc.szer(f"TREND: {pl(w.wynik)}%", 44) / 2 + 1.25, 6.6, st, c_, 28)
+    st, c_ = (WERDYKT if wariant == "zloto" else STEMPEL)[w.stan]
+    x_st = xt + sc.szer(f"TREND: {pl(w.wynik)}%", 44) / 2 + (0.65 + sc.szer(st, 28) / 2 if wariant == "zloto" else 1.25)
+    stamp = Pieczatka(sc, x_st, 6.6, st, c_, 28)
     rgba = np.array(to_rgba(FG, 0.6))
+    with jezyk.surowo():
+        w_band = sc.szer(band_txt.get_text(), 24, "Inter")
+    podkr, = ax.plot([], [], color=FG, lw=3, solid_capstyle="round", zorder=6)
 
-    def update(t):
+    def update_zloto(t):
+        # chmura i pas od początku; kropka złota na „A wynik?”, pas podkreślony na „Na wykresach z monety…”,
+        # złoto podświetlone na „Złoto mieści się w zakresie”, pieczątka na „Remis.”
+        update(INF, bez_zlota=True)
+        puls = np.sin(np.pi * lin(t, 4.6, 5.8))
+        band.set_alpha(0.25 + 0.2 * puls)
+        u = lin(t, 4.8, 5.4)
+        x0 = W / 2 - w_band / 2
+        podkr.set_data(([x0, x0 + w_band * u], [0.5, 0.5]) if u > 0 else ([], []))
+        g = gladko(t, 0.8, 1.3)
+        trend.set_data([xt, xt], [6.2, 6.2 - (6.2 - 1.55) * g]) if g > 0 else trend.set_data([], [])
+        trend_txt.set_alpha(gladko(t, 1.3, 1.7))
+        trend.set_linewidth(4 + 3 * np.sin(np.pi * lin(t, 9.2, 10.2)))
+        stamp.pokaz(t, 11.0)
+
+    def update(t, bez_zlota=False):
         u = np.clip((t - ts) / 0.45, 0, 1)
         y = 7.1 - (7.1 - ys) * u ** 2
         widac = t >= ts
@@ -1583,6 +1624,8 @@ def a_pas(D):
         cols[~w_pasie, 3] = 0.6 - 0.42 * b
         cols[:, 3] *= np.clip(u * 4, 0, 1)
         kropki.set_facecolors(cols[widac])
+        if bez_zlota:
+            return
         g = gladko(t, 7.4, 7.9)
         if g > 0:
             trend.set_data([xt, xt], [6.2, 6.2 - (6.2 - 1.55) * g])
@@ -1591,6 +1634,10 @@ def a_pas(D):
         trend_txt.set_alpha(gladko(t, 7.9, 8.3))
         stamp.pokaz(t, 8.8)
 
+    if wariant == "chmura":
+        return sc, lambda t: update(t, bez_zlota=True), 9.5
+    if wariant == "zloto":
+        return sc, update_zloto, 13.5
     return sc, update, 11.5
 
 
@@ -2475,7 +2522,8 @@ def a_kapital_2008(D):
     return sc, update, 9.0
 
 
-def a_dwie_kontrole(D):
+def a_dwie_kontrole(D, tylko_prawa: bool = False):
+    """tylko_prawa: sama kolumna „ta sama reguła na wykresach z monety” na środku (bez losowego kierunku)."""
     ts = D.ts()
     lewa, prawa = ts_wynik(ts_wiersz(ts, TS_LOSOWY)), ts_wynik(ts_wiersz(ts, TS_MONETA))
     real = lewa.wynik
@@ -2494,7 +2542,8 @@ def a_dwie_kontrole(D):
     osie.append(sc.tekst(0.35, (Y0 + Y1) / 2, "zysk roczny przy tym samym ryzyku", 18, GREY, "Inter", rotation=90))
     kolumny = []
     for x, w, tyt, opis in [(5.6, lewa, "LOSOWY KIERUNEK CO MIESIĄC", "na prawdziwych wykresach"),
-                            (11.6, prawa, "TA SAMA REGUŁA NA WYKRESACH Z MONETY", "te same schody, bez pamięci")]:
+                            (8.8 if tylko_prawa else 11.6, prawa, "TA SAMA REGUŁA NA WYKRESACH Z MONETY",
+                             "te same schody, bez pamięci")]:
         a = sc.tekst(x, 8.15, tyt, 30, alpha=0)
         b = sc.tekst(x, 7.62, opis, 20, GREY, "Inter", alpha=0)
         band = Rectangle((x - 1.2, fy(w.dol)), 2.4, fy(w.gora) - fy(w.dol), color=GREY, alpha=0, lw=0, zorder=1)
@@ -2547,6 +2596,25 @@ def a_dwie_kontrole(D):
             val2.set_alpha(0)
         P["st"].pokaz(t, 9.4)
 
+    def update_prawa(t):
+        # „Na wykresach z monety reguła zarabiała średnio…” → pas; „Prawdziwe 10%…” → kropka; „Remis.” → pieczątka
+        for e in osie:
+            e.set_alpha(gladko(t, 0.2, 0.6))
+        P = kolumny[1]
+        kolumna(P, t, 0.3)
+        u = gladko(t, 5.6, 6.6)
+        if t >= 5.6:
+            y = fy(0) + (fy(real) - fy(0)) * u
+            dot2.set_data([P["x"]], [y])
+            val2.set_position((P["x"] + 0.45, y))
+            val2.set_alpha(u)
+        else:
+            dot2.set_data([], [])
+            val2.set_alpha(0)
+        P["st"].pokaz(t, 9.0)
+
+    if tylko_prawa:
+        return sc, update_prawa, 11.5
     return sc, update, 13.0
 
 
@@ -2554,10 +2622,10 @@ def a_dwie_kontrole(D):
 # 5. CO TO ZNACZY DLA CIEBIE · 6. ZAKOŃCZENIE
 # ============================================================
 
-def _rada(nr: int):
+def _rada(nr: int, rady=RADY):
     def scena(D):
         sc = Scena()
-        tytul, opis = RADY[nr - 1]
+        tytul, opis = rady[nr - 1]
         size, lh, cps = 80, 1.08, 26.0
         lines = zawijaj(sc, tytul, size, 11.2)
         subs = zawijaj(sc, opis, 32, 11.2, "Inter")
@@ -2664,6 +2732,343 @@ def a_nastepny_rsi(D):
 
 
 # ============================================================
+# EFEKTY POD SKRYPT 16.12: PODŚWIETLENIA, WYSZARZENIA, PODKREŚLENIA, PRZEKREŚLENIA, NAJAZDY
+# (nowe pliki obok starych; stare nazwy zostają bez zmian, bo leżą na timeline w DaVinci)
+# ============================================================
+
+PYTANIA = ["Dlaczego rzut monetą pobił podręcznik?", "Czy trend w ogóle istnieje?"]
+
+
+def zaslon(sc: Scena, x, y, w, h, zorder=20):
+    """Prostokąt w kolorze tła nad fragmentem kadru: alpha 0 = nic, ~0.7 = wyszarzenie."""
+    r = Rectangle((x, y), w, h, color=BG, alpha=0, lw=0, zorder=zorder)
+    sc.ax.add_patch(r)
+    return r
+
+
+def a_tytul_pytania(D, wariant: int = 0):
+    """TREND : MONETA i dwa pytania odcinka.
+    wariant 0: tytuł, potem pytania po kolei; 1: pierwsze podświetlone i podkreślone, drugie wyszarzone;
+    2: drugie podświetlone, pierwsze wyszarzone."""
+    sc = Scena()
+    size, gap, y = 120, 0.4, 6.0
+    w_tr, w_dw, w_mo = sc.szer("TREND", size), sc.szer(":", size), sc.szer("MONETA", size)
+    x0 = W / 2 - (w_tr + w_dw + w_mo + 2 * gap) / 2
+    tr = sc.tekst(x0, y, "TREND", size, GREEN, ha="left", va="baseline")
+    dw = sc.tekst(x0 + w_tr + gap, y, ":", size, DIM, ha="left", va="baseline")
+    x_mo = x0 + w_tr + w_dw + 2 * gap
+    mo = sc.tekst(x_mo, y, "MONETA", size, FG, ha="left", va="baseline")
+    psize, ys = 52, [4.0, 2.55]
+    pyt = []
+    with jezyk.surowo():
+        qs = [jezyk.tr(q) for q in PYTANIA]
+        w_n = sc.szer("2.", 64)
+        w_max = max(sc.szer(q, psize, "Inter", "semibold") for q in qs)
+    xq = W / 2 - (w_max + w_n + 0.35) / 2           # pytania wyrównane do lewej, blok na środku
+    for i, (qq, yy) in enumerate(zip(qs, ys)):
+        with jezyk.surowo():
+            w_q = sc.szer(qq, psize, "Inter", "semibold")
+        nr = sc.tekst(xq, yy, f"{i + 1}.", 64, GREEN, ha="left", va="baseline", alpha=0)
+        tx = sc.tekst(xq + w_n + 0.35, yy, qq, psize, FG, "Inter", "semibold", ha="left", va="baseline", alpha=0)
+        ln, = sc.ax.plot([], [], color=GREEN, lw=5, solid_capstyle="round")
+        pyt.append(dict(nr=nr, tx=tx, ln=ln, x0=xq + w_n + 0.35, w=w_q, y=yy - 0.3))
+    akt = {1: 0, 2: 1}.get(wariant)
+
+    def update(t):
+        if wariant == 0:
+            u = gladko(t, 0.2, 1.0)
+            tr.set_x(x0 - (1 - u) * 5)
+            tr.set_alpha(u)
+            mo.set_x(x_mo + (1 - u) * 5)
+            mo.set_alpha(u)
+            dw.set_alpha(gladko(t, 0.9, 1.3))
+            for p, t0 in zip(pyt, (1.4, 3.4)):
+                a = gladko(t, t0, t0 + 0.5)
+                p["nr"].set_alpha(a)
+                p["tx"].set_alpha(a)
+                p["tx"].set_y(p["y"] + 0.3 - 0.25 * (1 - a))
+            return
+        g = gladko(t, 0.2, 0.7)
+        for i, p in enumerate(pyt):
+            if i == akt:
+                p["nr"].set_alpha(1)
+                p["tx"].set_alpha(1)
+                p["tx"].set_color(FG)
+                u = lin(t, 0.4, 1.0)
+                p["ln"].set_data(([p["x0"], p["x0"] + p["w"] * u], [p["y"]] * 2) if u > 0 else ([], []))
+            else:
+                p["nr"].set_alpha(1 - 0.75 * g)
+                p["tx"].set_alpha(1)
+                p["tx"].set_color(mix(FG, DIM, g))
+
+    return sc, update, 5.0 if wariant == 0 else 4.0
+
+
+def a_napis(tekst: str, font: str = TITLE_FONT, size: float = 110, kolor=FG, weight="normal"):
+    """Słowo-klucz na ciemnym tle (wypełniacz C ze skryptu): wjazd z lekkim zmniejszeniem, potem stoi."""
+    def scena(D):
+        sc = Scena()
+        s = sc.dopasuj(jezyk.tr(tekst), size, 14.0, font, weight)
+        tx = sc.tekst(W / 2, H / 2, tekst, s, kolor, font, weight, alpha=0)
+
+        def update(t):
+            u = gladko(t, 0.15, 0.6)
+            tx.set_alpha(u)
+            tx.set_fontsize(s * (1.06 - 0.06 * u + 0.02 * lin(t, 0.6, 3.0)))
+
+        return sc, update, 3.0
+    return scena
+
+
+def a_trzecia_definicja(D):
+    """Ostatnia klatka 4_05a_trzy_definicje: ramki 1 i 2 wyszarzone, trzecia z zieloną obwódką (AQR = definicja 3)."""
+    sc, upd, sek = a_trzy_definicje(D)
+    SZ, ODST, X_START = 4.7, 0.45, 0.4
+    zaslony = [zaslon(sc, X_START + k * (SZ + ODST) - 0.1, 0.25, SZ + 0.2, 8.15) for k in range(2)]
+    x3 = X_START + 2 * (SZ + ODST)
+    ramka = sc.panel(x3, 1.35, SZ, 6.0, "none", ec=GREEN, lw=4, zorder=15)
+    ramka.set_alpha(0)
+
+    def update(t):
+        upd(sek)
+        g = gladko(t, 0.15, 0.6)
+        for z in zaslony:
+            z.set_alpha(0.72 * g)
+        ramka.set_alpha(g)
+
+    return sc, update, 3.0
+
+
+def a_kapital_puste(D):
+    """4_08 zatrzymana na pustych osiach (pod „Sprawdziłem tę samą regułę… Tutaj jedna uwaga…”)."""
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+    return sc, lambda t: k.stan(t, ts=0.0), 8.0
+
+
+def a_kapital_long_bez_pasa(D):
+    """Kolejność ze skryptu 16.12: najpierw dochodzi zawsze long (bez pasa monety)…"""
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+    return sc, lambda t: k.stan(t, lg=lin(t, 0.5, 6.5), ts_txt=1.0, lg_txt=gladko(t, 6.8, 7.3)), 9.5
+
+
+def a_kapital_pas_po_long(D):
+    """…potem pas monety na kapitale, z linią zawsze long już na wykresie."""
+    kap = D.kap()
+    sc = Scena(dane=True)
+    k = Kapital(sc, kap, D.n_ts())
+    return sc, lambda t: k.stan(t, band=gladko(t, 0.5, 1.8), lg=1.0, ts_txt=1.0, lg_txt=1.0), 7.0
+
+
+def a_tablica_po_kolei(D):
+    """4_14 pod „Złoto: remis. 46 rynków: remis. Trzy inne definicje: remis. Reguła funduszy: remis.”:
+    wiersze podświetlane po kolei (reszta wyszarzona), pieczątka aktywnego wiersza puka, na końcu baner."""
+    rows = rundy_dane(D, 4)
+    sc = Scena(dane=True)
+    tb = Tablica(sc, rows)
+    zas = [zaslon(sc, 0.5, y - Tablica.HR / 2 - 0.06, 15.0, Tablica.HR + 0.12) for y in Tablica.Y]
+    obw = [sc.panel(0.6, y - Tablica.HR / 2, 14.8, Tablica.HR, "none", ec=FG, lw=3, r=0.14, zorder=21)
+           for y in Tablica.Y]
+    T = [4.5, 6.0, 7.6, 9.3]
+    T_KON = 11.0
+    plan = [(-INF, -INF)] * 4
+
+    def update(t):
+        tb.update(t, plan, T_KON + 0.2)
+        for i, (z, o) in enumerate(zip(zas, obw)):
+            if t < T[0] or t >= T_KON:
+                a_z = 0.0 if t < T[0] else 0.65 * (1 - gladko(t, T_KON, T_KON + 0.4))
+                a_o = 0.0 if t < T[0] else 1 - gladko(t, T_KON, T_KON + 0.4)
+                aktywny = False
+            else:
+                k = max(j for j in range(4) if t >= T[j])
+                aktywny = i == k
+                a_z = 0.0 if aktywny else 0.65 * gladko(t, T[0], T[0] + 0.3)
+                a_o = 1.0 if aktywny else 0.0
+            if t >= T_KON:
+                a_o, a_z = 0.0, 0.65 * (1 - gladko(t, T_KON, T_KON + 0.4))
+            z.set_alpha(a_z)
+            o.set_alpha(a_o * gladko(t, T[i], T[i] + 0.25) if t < T_KON else 0.0)
+            st = tb.r[i].get("stamp")
+            if st is not None:
+                u = lin(t, T[i], T[i] + 0.35)
+                st.t.set_fontsize(26 * (1 + 0.35 * np.sin(np.pi * u)))
+
+    return sc, update, T_KON + 2.5
+
+
+def a_tablica_strata(D):
+    """„A remis z monetą w praktyce oznacza stratę…”: baner z remisami przekreślony, obok STRATA."""
+    rows = rundy_dane(D, 4)
+    if any(r["stan"] != 0 for r in rows):
+        raise Brak("przekreślenie remisów ma sens tylko, gdy wszystkie cztery rundy to remis")
+    sc = Scena(dane=True)
+    tb = Tablica(sc, rows)
+    plan = [(-INF, -INF)] * 4
+    txt = tb.baner_txt
+    with jezyk.surowo():
+        s1 = txt.get_text()
+        s2 = jezyk.tr("W PRAKTYCE: STRATA")
+        w1, w2 = sc.szer(s1, 44), sc.szer(s2, 44)
+    gap = 0.7
+    x1_kon = W / 2 - (w1 + gap + w2) / 2 + w1 / 2
+    strata = sc.tekst(x1_kon + w1 / 2 + gap, 0.8, s2, 44, RED, ha="left", alpha=0, zorder=9)
+    kreska, = sc.ax.plot([], [], color=RED, lw=5, solid_capstyle="round", zorder=9)
+
+    def update(t):
+        tb.update(t, plan, -INF)
+        m = gladko(t, 1.3, 1.8)
+        xc = W / 2 + (x1_kon - W / 2) * m
+        txt.set_x(xc)
+        txt.set_color(mix(FG, GREY, gladko(t, 1.0, 1.4)))
+        u = lin(t, 0.5, 1.0)
+        kreska.set_data(([xc - w1 / 2 - 0.15, xc - w1 / 2 - 0.15 + (w1 + 0.3) * u], [0.84, 0.84]) if u > 0
+                        else ([], []))
+        strata.set_alpha(gladko(t, 1.7, 2.1))
+
+    return sc, update, 5.0
+
+
+RADY_V2 = [   # kolejność i treść jak w skrypcie 16.12
+    ("ZANIM ZAGRASZ SHORT, SPRAWDŹ SCHODY",
+     "Na rosnącym rynku short jedzie pod prąd ruchomych schodów."),
+    ("PORÓWNAJ Z LOSOWYMI WEJŚCIAMI",
+     "Ten sam rynek, ten sam stop loss i take profit, tylko dzień wejścia losowy."),
+    ("PORÓWNAJ Z KUPNEM I TRZYMANIEM",
+     "W TradingView: Buy & hold return. Patrz też na obsunięcie."),
+]
+
+
+def a_rady_razem_v2(tylko_numery: bool = False):
+    """Trzy rady ze skryptu 16.12 na jednej planszy. tylko_numery: same karty z numerami 1–2–3 („Trzy rzeczy.”)."""
+    def scena(D):
+        sc = Scena()
+        sc.tekst(W / 2, 8.25, "TRZY RADY", 54)
+        karty = []
+        for i, (tytul, opis) in enumerate(RADY_V2):
+            y = 6.35 - 2.05 * i
+            els = [sc.panel(0.8, y - 0.85, 14.4, 1.7, PANEL, r=0.18), sc.tekst(1.75, y, str(i + 1), 90, GREEN)]
+            if not tylko_numery:
+                els += [sc.tekst(2.75, y + 0.2, tytul, sc.dopasuj(jezyk.tr(tytul), 40, 12.2), ha="left"),
+                        sc.tekst(2.77, y - 0.42, opis, 22, GREY, "Inter", ha="left")]
+            x0s = [e.get_x() if isinstance(e, FancyBboxPatch) else e.get_position()[0] for e in els]
+            karty.append((els, x0s, 0.4 + 0.8 * i))
+
+        def update(t):
+            for els, x0s, t0 in karty:
+                u = gladko(t, t0, t0 + 0.6)
+                for e, x0 in zip(els, x0s):
+                    e.set_alpha(u)
+                    e.set_x(x0 + (1 - u) * 3.0)
+
+        return sc, update, 5.0 if tylko_numery else 7.0
+    return scena
+
+
+# ---------- najazdy i przewijanie gotowych obrazów (bez klatek kluczowych w DaVinci) ----------
+
+class Obraz:
+    """Wideo liczone z jednego obrazu: najazd (powolny zoom na punkt) albo przewijanie w dół (rozpiska)."""
+
+    def __init__(self, img, rodzaj: str, sek: float, cel=(0.5, 0.5), zoom=1.1, rozmycie=0.0):
+        self.img, self.rodzaj, self.sek, self.cel, self.zoom = img.convert("RGB"), rodzaj, sek, cel, zoom
+        if rozmycie:
+            from PIL import ImageFilter
+            self.img = self.img.filter(ImageFilter.GaussianBlur(rozmycie))
+
+    def klatka(self, t: float):
+        from PIL import Image
+        img = self.img
+        if self.rodzaj == "najazd":
+            z = 1 + (self.zoom - 1) * lin(t, 0, self.sek)          # stałe tempo: łatwo przyciąć w montażu
+            fx, fy = self.cel
+            w, h = img.width / z, img.height / z
+            x0, y0 = fx * img.width * (1 - 1 / z), fy * img.height * (1 - 1 / z)
+            return img.resize((1920, 1080), Image.LANCZOS, box=(x0, y0, x0 + w, y0 + h))
+        skala = 1920 / img.width
+        h = img.height * skala
+        y = (h - 1080) * gladko(t, 0.1, self.sek - 0.1) / skala
+        return img.resize((1920, 1080), Image.LANCZOS, box=(0, y, img.width, y + 1080 / skala))
+
+    def zapisz(self, nazwa: str) -> None:
+        import subprocess
+        if VIDEO:
+            path = OUT / f"{nazwa}.mp4"
+            ff = matplotlib.rcParams["animation.ffmpeg_path"]
+            cmd = [ff if shutil.which(ff) or Path(ff).exists() else "ffmpeg", "-y", "-loglevel", "error",
+                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1920x1080", "-r", str(FPS), "-i", "-",
+                   "-c:v", "libx264", "-b:v", "12000k", *YUV_BT709, str(path)]
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            for k in range(int(round(self.sek * FPS))):
+                p.stdin.write(self.klatka(k / FPS).tobytes())
+            p.stdin.close()
+            if p.wait():
+                raise RuntimeError(f"ffmpeg: błąd przy {path}")
+            print(f"  {rel(path)}")
+        self.klatka(self.sek).save(OUT / f"{nazwa}.png")
+        print(f"  {rel(OUT / (nazwa + '.png'))}")
+
+
+def _klatka_sceny(fn, D, stan=None):
+    """Ostatnia klatka sceny w 2× rozdzielczości (ostry najazd)."""
+    import io
+    from PIL import Image
+    sc, update, sek = fn(D)
+    update(sek if stan is None else stan)
+    buf = io.BytesIO()
+    sc.fig.savefig(buf, format="png", dpi=200, facecolor=BG)
+    plt.close(sc.fig)
+    buf.seek(0)
+    return Image.open(buf)
+
+
+def najazd(fn, cel=(0.5, 0.5), zoom=1.1, sek=8.0):
+    """Wolny najazd na ostatnią klatkę animacji (wypełniacz A ze skryptu)."""
+    def scena(D):
+        return Obraz(_klatka_sceny(fn, D), "najazd", sek, cel, zoom)
+    return scena
+
+
+def _obraz_zewn(*sciezki, jak: str):
+    from PIL import Image
+    for p in sciezki:
+        if p.exists():
+            return Image.open(p)
+    raise Brak(f"brak {rel(sciezki[0])}: {jak}")
+
+
+def najazd_quiz(D):
+    """Wolny najazd na quiz_A_B.png z moneta_wykres.py (po angielsku: wersja z --lang en)."""
+    p = jezyk.sciezka(mw.OUT) / "quiz_A_B.png" if jezyk.EN else mw.OUT / "quiz_A_B.png"
+    img = _obraz_zewn(p, jak="python narzedzia/plansze_objasniajace/moneta_wykres.py rzuty"
+                      + (" --lang en" if jezyk.EN else "") + " (po rzutach)")
+    return Obraz(img, "najazd", 8.0, (0.5, 0.5), 1.08)
+
+
+def _rozpiska(D):
+    folder = TREND / "schody_shorty"
+    sciezki = [folder / "rozpiska_schody_shorty.png"]
+    if D.sztuczne:
+        sciezki.insert(0, folder / "sztuczne" / "rozpiska_schody_shorty.png")
+    return _obraz_zewn(*sciezki, jak="python analizy/schody_shorty.py")
+
+
+def rozpiska_rozmyta(D):
+    """1–2 s rozmytej rozpiski 46 rynków przewijanej w dół (cold open: sam „papier” z liczbami)."""
+    return Obraz(_rozpiska(D), "przewijanie", 2.0, rozmycie=5)
+
+
+def rozpiska_przewijanie(D):
+    """2 s przewijania rozpiski (rada 1: „Swój rynek znajdziesz w rozpisce…”). Tylko po polsku: rozpiska jest po polsku."""
+    if jezyk.EN:
+        raise Brak("rozpiska_schody_shorty.png jest tylko po polsku (analizy/schody_shorty.py nie ma --lang en)")
+    return Obraz(_rozpiska(D), "przewijanie", 2.5)
+
+
+# ============================================================
 # LISTA ANIMACJI
 # ============================================================
 
@@ -2736,6 +3141,66 @@ SCENY = [
     Anim("5_04_rady_razem", a_rady_razem, "5. Trzy rady na jednej planszy (na koniec segmentu albo zamiast trzech)"),
     Anim("6_01_pytanie", a_pytanie, "6. „…zapytaj: a ile zarobiłyby losowe wejścia?” (na rząd monet)", "", True),
     Anim("6_02_nastepny_rsi", a_nastepny_rsi, "6. „W następnym odcinku… RSI”"),
+    # ---- efekty pod skrypt 16.12 (nowe pliki; starych nazw nie ruszamy) ----
+    Anim("0_01_cytaty_najazd", najazd(a_cytaty, (0.5, 0.5)), "0. „Dzisiaj sprawdzam…”: wolny najazd na ostatnią "
+         "klatkę 0_01_cytaty (A)"),
+    Anim("0_01a_rozpiska_rozmyta", rozpiska_rozmyta, "0. „Na końcu dostaniesz też rozpiskę…”: 2 s rozmytej rozpiski "
+         "przewijanej w dół", "nagrania/Trend/schody_shorty/rozpiska_schody_shorty.png (analizy/schody_shorty.py)"),
+    Anim("0_02a_tytul_pytania", lambda D: a_tytul_pytania(D, 0), "0. „Dlaczego rzut monetą pobił podręcznik? I czy "
+         "trend w ogóle istnieje?”: TREND : MONETA, pod spodem dwa pytania po kolei"),
+    Anim("0_02b_pytanie_1", lambda D: a_tytul_pytania(D, 1), "1. „Odpowiedzmy na pierwsze pytanie.”: pierwsze "
+         "pytanie podkreślone, drugie wyszarzone"),
+    Anim("0_02c_pytanie_2", lambda D: a_tytul_pytania(D, 2), "3. „Teraz drugie pytanie…”: drugie pytanie "
+         "podkreślone, pierwsze wyszarzone"),
+    Anim("1_02_regula_abc_najazd", najazd(a_regula_abc, (0.55, 0.5)), "1. „Strategia sprawdza, czy po przebiciu "
+         "szczytu B…”: wolny najazd na ostatnią klatkę 1_02 (A)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("2_03_trend_czy_schody_najazd", najazd(a_trend_czy_schody, (0.5, 0.5)), "3. „A dokładniej: czy daje coś "
+         "ponad schody?”: wolny najazd na TREND CZY SCHODY? (A)"),
+    Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "
+         "specjalistycznego narzędzia statystycznego…”: ciemny kadr z napisem (C)"),
+    Anim("3_02a_quiz_najazd", najazd_quiz, "3. „Na wykresie z monety trendu już nie ma…”: wolny najazd na "
+         "quiz_A_B.png (A)", "nagrania/Trend/moneta/quiz_A_B.png (moneta_wykres.py rzuty)"),
+    Anim("3_04a_pas_chmura", lambda D: a_pas(D, "chmura"), "3. „Na każdym z tych wykresów…”: sama chmura kropek i "
+         "szary pas, bez złota", "summary.csv (5 rynków)"),
+    Anim("3_04a_pas_chmura_najazd", najazd(lambda D: a_pas(D, "chmura"), (0.5, 0.55), 1.15), "3. „Tak dostaniemy "
+         "zakres…” do końca: wolny najazd na szary pas (A)", "summary.csv (5 rynków)"),
+    Anim("3_04b_pas_zloto", lambda D: a_pas(D, "zloto"), "3. „A wynik?…”: kropka złota, pas podkreślony na „Na "
+         "wykresach z monety…”, złoto mrugnie na „mieści się w zakresie”, pieczątka REMIS ok. 11 s",
+         "summary.csv (5 rynków)"),
+    Anim("4_00_licznik_najazd", najazd(a_licznik, (0.5, 0.6)), "4. „Sprawdźmy każdą z nich na naszych 46 tysiącach "
+         "wykresów”: wolny najazd na ostatnią klatkę 4_00 (A)", "summary.csv z --szeroki"),
+    Anim("4_05b_napis_3_definicje", a_napis("3 DEFINICJE", size=150), "4. „Może to nasza definicja trendu jest "
+         "zła?…”: napis (C)"),
+    Anim("4_05c_trzecia_definicja", a_trzecia_definicja, "4. „Czyli nasza definicja numer trzy.”: 4_05a, ramki 1 i 2 "
+         "wyszarzone, trzecia obwiedziona"),
+    Anim("4_07a_napis_67_rynkow", a_napis("67 RYNKÓW · OD 1880", size=130), "4. „Co na to nauka? Badacze z funduszu "
+         "AQR…”: napis (C)"),
+    Anim("4_07_regula_funduszy_najazd", najazd(a_regula_funduszy, (0.5, 0.5)), "4. „W ich symulacji trend zarabiał "
+         "w każdej dekadzie.”: wolny najazd na ostatnią klatkę 4_07 (A)"),
+    Anim("4_08a_puste_osie", a_kapital_puste, "4. „Sprawdziłem tę samą regułę… Tutaj jedna uwaga…”: 4_08 zatrzymana "
+         "na pustych osiach, potem 4_08_kapital_regula", "tsmom_kapital.csv"),
+    Anim("4_09a_tylko_moneta", lambda D: a_dwie_kontrole(D, True), "4. „Na wykresach z monety reguła zarabiała "
+         "średnio…”: tylko kolumna z monetą, kropka na „Prawdziwe 10%…”, pieczątka ok. 9 s", "tsmom_podsumowanie.csv"),
+    Anim("4_11a_zawsze_long", a_kapital_long_bez_pasa, "4. „Ale znowu jest jeden problem…”: dochodzi zawsze long "
+         "(kolejność ze skryptu: jeszcze bez pasa monety)", "tsmom_kapital.csv"),
+    Anim("4_10a_pas_monety", a_kapital_pas_po_long, "4. „Sprawdzamy więc… na wykresach z monety”: pas monety, "
+         "zawsze long już jest", "tsmom_kapital.csv"),
+    Anim("4_11_kapital_zawsze_long_najazd", najazd(a_kapital_long, (0.85, 0.35)), "5. „Reguła funduszy zarabiała "
+         "10%… 17%.”: wolny najazd na koniec linii (A)", "tsmom_kapital.csv"),
+    Anim("4_14a_tablica_po_kolei", a_tablica_po_kolei, "5. „To jak, czy trend istnieje?…”: tablica, od ok. 4,5 s "
+         "wiersze podświetlane po kolei (reszta wyszarzona), baner na końcu", "jak 4_13"),
+    Anim("4_14b_tablica_strata", a_tablica_strata, "5. „A remis z monetą w praktyce oznacza stratę…”: remisy "
+         "przekreślone, obok STRATA", "jak 4_13"),
+    Anim("4_14_tablica_koniec_najazd", najazd(_tablica(5), (0.5, 0.5)), "5. zapas: wolny najazd na tablicę (A)",
+         "jak 4_13"),
+    Anim("5_01a_rozpiska_przewijanie", rozpiska_przewijanie, "5. „Swój rynek znajdziesz w rozpisce…”: 2,5 s "
+         "przewijania rozpiski", "nagrania/Trend/schody_shorty/rozpiska_schody_shorty.png"),
+    Anim("5_05_rada_1_schody", _rada(1, RADY_V2), "5. „Po pierwsze: zanim zagrasz short…” (rady w kolejności 16.12)"),
+    Anim("5_06_rada_2_losowe", _rada(2, RADY_V2), "5. „Po drugie: każdą strategię porównaj z losowymi wejściami.”"),
+    Anim("5_07_rada_3_kup_i_trzymaj", _rada(3, RADY_V2), "5. „Po trzecie: porównaj ją z kupnem i trzymaniem.”"),
+    Anim("5_08_rady_razem", a_rady_razem_v2(), "5. Trzy rady 16.12 na jednej planszy (po „…trzymanie potrafi spaść "
+         "mocniej”)"),
+    Anim("5_08a_rady_numery", a_rady_razem_v2(True), "5. „Co z tego masz Ty? Trzy rzeczy.”: same numery 1–2–3"),
 ]
 
 
@@ -2812,13 +3277,16 @@ def main():
     for a in sceny:
         print(a.nazwa)
         try:
-            sc, update, sek = a.fn(D)
+            wynik_ = a.fn(D)
         except Brak as e:
             plt.close("all")
             print(f"  POMINIĘTO: {e}")
             pominiete.append((a.nazwa, str(e)))
             continue
-        render(sc, update, sek, a.nazwa, a.alfa)
+        if isinstance(wynik_, Obraz):
+            wynik_.zapisz(a.nazwa)
+        else:
+            render(*wynik_, a.nazwa, a.alfa)
     print(f"\nGotowe: {len(sceny) - len(pominiete)} z {len(sceny)}.")
     if pominiete:
         print("Pominięte (brak danych):")

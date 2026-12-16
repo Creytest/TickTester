@@ -19,6 +19,8 @@ KROK 2 — po rzutach (O = orzeł, R = reszka, w kolejności rzutów, 50 znaków
     odpowiedz.png       — te same wykresy z podpisami i datami okresu,
     odpowiedz.txt       — który to złoto (do montażu; nie otwierać przed quizem).
 
+Angielska wersja (po polskiej, z zapisanych rzutów): moneta_wykres.py rzuty --lang en → nagrania/Trend_ENG/moneta/.
+
 Test bez danych: dopisz --sztuczne (dni złota zastąpione losowym wykresem).
 
 Jak powstaje dzień z monety: świeca dnia jest opisana względem poprzedniego zamknięcia
@@ -38,6 +40,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import jezyk  # noqa: E402  (--lang en: quiz i odpowiedź po angielsku w nagrania/Trend_ENG/moneta/)
 from tiktok_plansze import BG, FG, GREEN, RED, GREY, TITLE_FONT  # noqa: E402
 import matplotlib  # noqa: E402
 
@@ -49,6 +52,10 @@ N_DNI = 50
 OD, DO = "2004-01-01", "2025-12-31"
 OUT = Path(__file__).resolve().parents[2] / "nagrania" / "Trend" / "moneta"
 OKRES = OUT / "okres.json"
+ZAPIS = jezyk.sciezka(OUT)          # po polsku = OUT; po angielsku nagrania/Trend_ENG/moneta/ (okres i rzuty czyta z OUT)
+if jezyk.EN:
+    import jezyk_en_trend
+    jezyk.dodaj_slownik(jezyk_en_trend.DOKLADNE, jezyk_en_trend.WZORCE, jezyk_en_trend.FRAGMENTY)
 LITERY = ("A", "B")
 
 
@@ -142,7 +149,7 @@ def nowa_figura():
 
 
 def zapisz(fig, nazwa: str) -> None:
-    path = OUT / nazwa
+    path = ZAPIS / nazwa
     fig.savefig(path, facecolor=BG)
     plt.close(fig)
     print(f"  {path}")
@@ -193,7 +200,8 @@ def rzuty(rzuty_txt: str) -> None:
     po_literze = {prawdziwy: zloto, ("B" if prawdziwy == "A" else "A"): moneta}
     wykresy = [(l, po_literze[l]) for l in LITERY]
 
-    (OUT / "rzuty.txt").write_text(rz + "\n", encoding="utf-8")
+    if not jezyk.EN:
+        (OUT / "rzuty.txt").write_text(rz + "\n", encoding="utf-8")
     print("Zapisano:")
     zapisz(plansza_dwa(wykresy, ylim, "KTÓRY TO PRAWDZIWE ZŁOTO?"), "quiz_A_B.png")
     for l, df in wykresy:
@@ -203,9 +211,9 @@ def rzuty(rzuty_txt: str) -> None:
     stopka = (f"Złoto: {okres['od']} – {okres['do']} ({N_DNI} dni). Moneta: te same dni, "
               f"kierunek z {N_DNI} rzutów ({orly} orłów, {N_DNI - orly} reszek).")
     zapisz(plansza_dwa(wykresy, ylim, "ODPOWIEDŹ", podpisy, stopka), "odpowiedz.png")
-    (OUT / "odpowiedz.txt").write_text(
+    (ZAPIS / "odpowiedz.txt").write_text(
         f"Prawdziwe złoto: wykres {prawdziwy}\n{stopka}\n", encoding="utf-8")
-    print(f"  {OUT / 'odpowiedz.txt'}")
+    print(f"  {ZAPIS / 'odpowiedz.txt'}")
 
 
 if __name__ == "__main__":
@@ -215,5 +223,7 @@ if __name__ == "__main__":
         losuj(sztuczne)
     elif args[:1] == ["rzuty"] and len(args) >= 2:
         rzuty("".join(args[1:]))
+    elif args[:1] == ["rzuty"] and (OUT / "rzuty.txt").exists():
+        rzuty((OUT / "rzuty.txt").read_text(encoding="utf-8").strip())   # np. --lang en po polskiej wersji
     else:
         print(__doc__)

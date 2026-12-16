@@ -71,10 +71,37 @@ def liczby(s: str) -> str:
 
 def _slownik():
     from jezyk_en import DOKLADNE, WZORCE, FRAGMENTY
-    return (DOKLADNE, [(re.compile(p), r) for p, r in WZORCE], [(re.compile(p), r) for p, r in FRAGMENTY])
+    dok, wz, fr = {}, [], []
+    for d, w, f in _DODATKI:
+        dok.update({k: v for k, v in d.items() if k not in dok})
+        wz += w
+        fr += f
+    dok.update({k: v for k, v in DOKLADNE.items() if k not in dok})
+    wz += list(WZORCE)
+    fr += list(FRAGMENTY)
+    return (dok, [(re.compile(p), r) for p, r in wz], [(re.compile(p), r) for p, r in fr])
 
 
 _DOK = _WZ = _FR = None
+_DODATKI: list = []
+_SUROWO = [0]
+
+
+def dodaj_slownik(dokladne: dict, wzorce=(), fragmenty=()) -> None:
+    """Słownik jednego generatora (np. jezyk_en_trend.py), sprawdzany PRZED wspólnym jezyk_en.py."""
+    global _DOK
+    _DODATKI.append((dokladne, list(wzorce), list(fragmenty)))
+    _DOK = None
+
+
+class surowo:
+    """with jezyk.surowo(): set_text bez tłumaczenia (np. napis pisany literka po literce, już przetłumaczony)."""
+
+    def __enter__(self):
+        _SUROWO[0] += 1
+
+    def __exit__(self, *a):
+        _SUROWO[0] -= 1
 
 
 def _jedna(s: str) -> tuple[str, bool]:
@@ -106,7 +133,7 @@ _LOG: set[str] | None = set() if os.environ.get("PLANSZE_LOG") else None
 
 def tr(s):
     """Napis w bieżącym języku (po polsku bez zmian)."""
-    if not EN or not isinstance(s, str) or not s or s in _WYJSCIA:
+    if not EN or _SUROWO[0] or not isinstance(s, str) or not s or s in _WYJSCIA:
         return s
     if _LOG is not None:
         _LOG.add(s)

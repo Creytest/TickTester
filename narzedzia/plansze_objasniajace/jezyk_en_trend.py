@@ -28,6 +28,8 @@ DOKLADNE = {
     "John J. Murphy, „Analiza techniczna rynków finansowych”, s. 25":
         "John J. Murphy, “Technical Analysis of the Financial Markets”",
     "dołek": "low",
+    "TREND WZROSTOWY": "UPTREND",
+    "wyższy szczyt": "higher high",
     "szczyt": "high",
     "wyższy dołek": "higher low",
     "szczyt B": "high B",

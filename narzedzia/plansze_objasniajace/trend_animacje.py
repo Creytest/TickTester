@@ -777,6 +777,44 @@ def a_cytat_ksiazki(D):
     return sc, update, t3 + 4.5
 
 
+def a_dow(D):
+    """„Trend wzrostowy to coraz wyższe szczyty i coraz wyższe dołki” (teoria Dowa): zygzak rysowany od lewej,
+    każdy szczyt i dołek dostaje kropkę i podpis, przerywane poziomy pokazują, że następny jest wyżej."""
+    sc = Scena()
+    ax = sc.ax
+    pkt = [(1.0, 1.6), (3.2, 4.0), (4.6, 2.6), (6.9, 5.0), (8.3, 3.6), (10.6, 6.1), (12.0, 4.7), (14.6, 7.3)]
+    xs, ys = zip(*pkt)
+    linia = Linia(ax, xs, ys, color=FG, lw=4, zorder=4)
+    sc.tekst(W / 2, 8.35, "TREND WZROSTOWY", 54, alpha=1)
+    T0, T1 = 0.4, 5.4
+    n = len(pkt) - 1
+    znaczniki = []
+    for i in range(1, n):
+        x, y = pkt[i]
+        szczyt = y > pkt[i - 1][1]
+        kol = FG if szczyt else GREEN
+        dot, = ax.plot([x], [y], "o", ms=16, color=kol, mec=BG, mew=2.5, zorder=6, alpha=0)
+        opis = ("wyższy szczyt" if szczyt else "wyższy dołek") if i > 2 else ("szczyt" if szczyt else "dołek")
+        tx = sc.tekst(x, y + (0.5 if szczyt else -0.5), opis, 24, kol, "Inter", "semibold", alpha=0, zorder=6)
+        poz = None
+        if i > 2:                                   # poziom poprzedniego szczytu/dołka
+            xp, yp = pkt[i - 2]
+            poz, = ax.plot([xp, x], [yp, yp], color=GREY, lw=2, ls=(0, (5, 4)), alpha=0, zorder=2)
+        znaczniki.append((T0 + (T1 - T0) * i / n, dot, tx, poz))
+    sc.tekst(W / 2, 0.45, "ilustracja", 18, GREY, "Inter")
+
+    def update(t):
+        linia.do(lin(t, T0, T1))
+        for tk, dot, tx, poz in znaczniki:
+            a = gladko(t, tk, tk + 0.3)
+            dot.set_alpha(a)
+            tx.set_alpha(a)
+            if poz is not None:
+                poz.set_alpha(0.9 * gladko(t, tk + 0.1, tk + 0.4))
+
+    return sc, update, 8.0
+
+
 def _prog_zlota(D) -> float:
     try:
         return float(wiersz(D.s5(), ZLOTO_5)["prog_pct"])
@@ -3077,6 +3115,8 @@ SCENY = [
     Anim("0_01_cytaty", a_cytaty, "0. Pierwsze zdanie: trzy cytaty pisane na czarnym tle"),
     Anim("0_02_tytul", a_tytul, "0. Po zagadce A/B, zamiast tytułu: TREND : MONETA"),
     Anim("1_01_cytat_ksiazki", a_cytat_ksiazki, "1. „Podręcznik ujmuje to tak…”: cytat z Murphy'ego, s. 25"),
+    Anim("1_01a_dow", a_dow, "1. „Zgodnie z teorią Dowa trend wzrostowy to coraz wyższe szczyty i dołki…”: "
+         "zygzak z rosnącymi szczytami i dołkami, przed 1_02 (ilustracja)"),
     Anim("1_02_regula_abc", a_regula_abc,
          "1. „Trend wzrostowy to coraz wyższe szczyty i dołki…”: A, B, C i zamknięcie nad B (ilustracja)",
          "próg z summary.csv (5 rynków), bez pliku 3,4%"),

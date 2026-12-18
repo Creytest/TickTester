@@ -3030,6 +3030,34 @@ def a_tablica_strata(D):
     return sc, update, 5.0
 
 
+def a_tylko_w_gore(D):
+    """„Ktoś powie: czyli trend działa, ale tylko w górę. Nie do końca.”: napis pisany jak 0_01_cytaty,
+    na „Nie do końca” (ok. 3 s) przekreślony czerwoną kreską i wyszarzony."""
+    sc = Scena()
+    linie = ["„CZYLI TREND DZIAŁA,", "ALE TYLKO W GÓRĘ”"]
+    ys, starts, cps, size = [5.2, 3.35], [0.3, 1.5], 20.0, 110
+    napisy = [Napis(sc, W / 2, y, s, size) for s, y in zip(linie, ys)]
+    kursor = Kursor(sc, size)
+    h = size / PT * 0.74 * 0.42                     # kreska na wysokości środka wielkich liter
+    kreski = [sc.ax.plot([], [], color=RED, lw=9, solid_capstyle="round", zorder=6)[0] for _ in linie]
+    T_KRESKA = [3.0, 3.35]
+
+    def update(t):
+        akt = None
+        for n, t0 in zip(napisy, starts):
+            k = n.pisz(t, t0, cps)
+            if t >= t0:
+                akt = (n, k, t < n.koniec(t0, cps))
+            n.kolor(mix(FG, GREY, gladko(t, T_KRESKA[0], T_KRESKA[0] + 0.6)))
+        kursor.ustaw(t, *(akt or (None,)) if t < T_KRESKA[0] else (None,))
+        for n, kr, t0 in zip(napisy, kreski, T_KRESKA):
+            u = gladko(t, t0, t0 + 0.4)
+            x0 = n.x0 - 0.2
+            kr.set_data(([x0, x0 + (n.w + 0.4) * u], [n.y + h, n.y + h]) if u > 0 else ([], []))
+
+    return sc, update, 5.5
+
+
 RADY_V2 = [   # kolejność i treść jak w skrypcie 16.12
     ("ZANIM ZAGRASZ SHORT, SPRAWDŹ SCHODY",
      "Na rosnącym rynku short jedzie pod prąd ruchomych schodów."),
@@ -3258,6 +3286,8 @@ SCENY = [
          "szczytu B…”: wolny najazd na ostatnią klatkę 1_02 (A)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("2_03_trend_czy_schody_najazd", najazd(a_trend_czy_schody, (0.5, 0.5)), "3. „A dokładniej: czy daje coś "
          "ponad schody?”: wolny najazd na TREND CZY SCHODY? (A)"),
+    Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
+         "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "
          "specjalistycznego narzędzia statystycznego…”: ciemny kadr z napisem (C)"),
     Anim("3_02a_quiz_najazd", najazd_quiz, "3. „Na wykresie z monety trendu już nie ma…”: wolny najazd na "

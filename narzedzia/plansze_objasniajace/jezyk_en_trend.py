@@ -16,6 +16,8 @@ DOKLADNE = {
     "„THE TREND IS YOUR FRIEND”": "“THE TREND IS YOUR FRIEND”",
     "„ZAWSZE GRAJ Z TRENDEM”": "“ALWAYS TRADE WITH THE TREND”",
     "„NIGDY NIE WALCZ Z TRENDEM”": "“NEVER FIGHT THE TREND”",
+    "„CZYLI TREND DZIAŁA,": "“SO THE TREND WORKS,",
+    "ALE TYLKO W GÓRĘ”": "BUT ONLY UPWARDS”",
     "TREND": "TREND",
     "MONETA": "COIN",
     "najczęstsza rada w tradingu kontra rzut monetą": "the most common trading advice vs a coin toss",

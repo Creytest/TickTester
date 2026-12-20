@@ -3058,6 +3058,59 @@ def a_tylko_w_gore(D):
     return sc, update, 5.5
 
 
+def a_trend_dziala(D):
+    """„Wygląda na to, że trend działa… możemy się rozejść. / Jest tylko jeden mały problem.”:
+    TREND DZIAŁA + rysowany zielony ptaszek, napis znika (cisza po urwanej muzyce),
+    wraca z żółtym pytajnikiem w miejscu ptaszka."""
+    sc = Scena()
+    tekst = jezyk.tr("TREND DZIAŁA")
+    with jezyk.surowo():
+        size = sc.dopasuj(tekst, 170, 11.5)        # po angielsku dłuższy napis: mniejsza czcionka
+        w = sc.szer(tekst, size)
+    h = size / PT * 0.74                            # wysokość wielkich liter (jak w Kursor)
+    gap, wz = 0.55, 1.05 * h                         # odstęp i szerokość znaku
+    x0 = W / 2 - (w + gap + wz) / 2
+    y = H / 2 - h / 2
+    with jezyk.surowo():
+        tx = sc.tekst(x0, y, tekst, size, ha="left", va="baseline", alpha=0)
+    xs = x0 + w + gap
+    pkt = np.array([[xs + 0.04 * wz, y + 0.50 * h], [xs + 0.38 * wz, y + 0.12 * h], [xs + 0.98 * wz, y + 0.98 * h]])
+    ptaszek, = sc.ax.plot([], [], color=GREEN, lw=30 * size / 170, solid_capstyle="round", solid_joinstyle="round", zorder=5)
+    pyt_size = size * 1.12
+    pyt = sc.tekst(x0 + w + 0.2, y + h / 2, "?", pyt_size, YELLOW, ha="left", alpha=0, zorder=5)   # tuż przy napisie
+    T_ZNIKA, T_WRACA, T_PYT, T_KON = 4.3, 6.0, 6.35, 9.0
+
+    def ptaszek_do(u):
+        """Ptaszek rysowany jednym pociągnięciem: krótkie ramię (35% czasu), potem długie."""
+        if u <= 0:
+            return [], []
+        if u < 0.35:
+            v = u / 0.35
+            p = pkt[0] + (pkt[1] - pkt[0]) * v
+            return [pkt[0][0], p[0]], [pkt[0][1], p[1]]
+        v = (u - 0.35) / 0.65
+        p = pkt[1] + (pkt[2] - pkt[1]) * v
+        return [pkt[0][0], pkt[1][0], p[0]], [pkt[0][1], pkt[1][1], p[1]]
+
+    def update(t):
+        if t < T_WRACA:
+            a = gladko(t, 0.2, 0.6) * (1 - gladko(t, T_ZNIKA, T_ZNIKA + 0.5))
+            tx.set_alpha(a)
+            tx.set_y(y - 0.25 * (1 - gladko(t, 0.2, 0.6)))
+            ptaszek.set_data(*ptaszek_do(lin(t, 0.65, 1.0)))
+            ptaszek.set_alpha(1 - gladko(t, T_ZNIKA, T_ZNIKA + 0.5))
+            pyt.set_alpha(0)
+        else:
+            ptaszek.set_data([], [])
+            tx.set_y(y)
+            tx.set_alpha(gladko(t, T_WRACA, T_WRACA + 0.35))
+            u = lin(t, T_PYT, T_PYT + 0.28)          # „przybicie” jak pieczątka
+            pyt.set_alpha(u)
+            pyt.set_fontsize(pyt_size * (1 + 0.6 * (1 - u) ** 2))
+
+    return sc, update, T_KON
+
+
 RADY_V2 = [   # kolejność i treść jak w skrypcie 16.12
     ("ZANIM ZAGRASZ SHORT, SPRAWDŹ SCHODY",
      "Na rosnącym rynku short jedzie pod prąd ruchomych schodów."),
@@ -3286,6 +3339,8 @@ SCENY = [
          "szczytu B…”: wolny najazd na ostatnią klatkę 1_02 (A)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("2_03_trend_czy_schody_najazd", najazd(a_trend_czy_schody, (0.5, 0.5)), "3. „A dokładniej: czy daje coś "
          "ponad schody?”: wolny najazd na TREND CZY SCHODY? (A)"),
+    Anim("1_02a_trend_dziala", a_trend_dziala, "1. „Wygląda na to, że trend działa…”: TREND DZIAŁA + zielony "
+         "ptaszek, znika ok. 4,3 s (cisza), wraca z żółtym pytajnikiem ok. 6 s na „Jest tylko jeden mały problem”"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

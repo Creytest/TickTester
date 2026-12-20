@@ -19,6 +19,7 @@ DOKLADNE = {
     "„CZYLI TREND DZIAŁA,": "“SO THE TREND WORKS,",
     "ALE TYLKO W GÓRĘ”": "BUT ONLY UPWARDS”",
     "TREND": "TREND",
+    "TREND DZIAŁA": "THE TREND WORKS",
     "MONETA": "COIN",
     "najczęstsza rada w tradingu kontra rzut monetą": "the most common trading advice vs a coin toss",
     "Dlaczego rzut monetą pobił podręcznik?": "Why did a coin toss beat the textbook?",

@@ -44,6 +44,8 @@ DOKLADNE = {
     "ZAMKNIĘCIE NAD B = TREND POTWIERDZONY": "CLOSE ABOVE B = TREND CONFIRMED",
     "WEJŚCIE": "ENTRY",
     "ilustracja": "illustration",
+    "RYZYKO DO ZYSKU": "RISK TO REWARD",
+    "skuteczność powyżej 50% = teoretycznie zysk": "win rate above 50% = profit in theory",
     # ───────── 2. longi, shorty, schody ─────────
     "TREND Z KSIĄŻKI: LONGI KONTRA SHORTY": "TEXTBOOK TREND: LONGS VS SHORTS",
     "jak często cena doszła do take profitu przed stop lossem": "how often price hit take profit before stop loss",

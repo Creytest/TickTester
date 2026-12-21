@@ -999,6 +999,65 @@ def a_tp_sl(D):
     return sc, r.faza_tp, 7.5
 
 
+def a_sl_1do1(D):
+    """„Jeśli cena zawróci o tę samą wartość, trend się nie utrzymał. Take profit i stop loss są więc tak samo daleko…”:
+    start jak 1_03 (strefy TP i SL już są), cena jedzie w dół do stop lossu, potem strzałki: tyle samo w górę
+    co w dół, napis RYZYKO DO ZYSKU 1 : 1 i „powyżej 50% = zysk”."""
+    sc = Scena()
+    r = RegulaABC(sc, _prog_zlota(D))
+    sc.tekst(W / 2, 0.45, "ilustracja", 18, GREY, "Inter")
+    fx, fy, e, tp, sl = r.fx, r.fy, r.entry, r.tp, r.sl
+    # spadek po wejściu: lekkie odbicie, potem w dół do SL (dzień 42)
+    kn = [(30, e), (32, e + 0.35 * (tp - e)), (35, e - 0.3 * (e - sl)), (37, e - 0.1 * (e - sl)),
+          (40, e - 0.7 * (e - sl)), (42, sl)]
+    dni = np.arange(30, 43)
+    kd, kp = zip(*kn)
+    p = np.interp(dni, kd, kp) + np.random.default_rng(7).normal(0, 4, len(dni))
+    p[[d - 30 for d in kd]] = kp
+    p[1:-1] = np.clip(p[1:-1], sl + 6, tp - 15)
+    spad = Linia(sc.ax, fx(dni), fy(p), color=FG, lw=3.5, zorder=4)
+    hit, = sc.ax.plot([fx(42)], [fy(sl)], "o", ms=18, color=RED, mec=BG, mew=2.5, zorder=7, alpha=0)
+    ring, = sc.ax.plot([], [], "o", mfc="none", mec=RED, mew=3, zorder=7)
+    # strzałki: od wejścia w górę do TP i w dół do SL, ta sama długość
+    xa = fx(44.2)
+    s_gora, = sc.ax.plot([], [], color=GREEN, lw=5, solid_capstyle="butt", zorder=8)
+    s_dol, = sc.ax.plot([], [], color=RED, lw=5, solid_capstyle="butt", zorder=8)
+    g_gora, = sc.ax.plot([], [], "^", ms=20, color=GREEN, zorder=8)
+    g_dol, = sc.ax.plot([], [], "v", ms=20, color=RED, zorder=8)
+    kropka, = sc.ax.plot([xa], [fy(e)], "o", ms=12, color=FG, zorder=9, alpha=0)
+    rr = Napis(sc, W / 2, 8.0, [("RYZYKO DO ZYSKU ", FG), ("1 : 1", GREEN)], 56)
+    pod = sc.tekst(W / 2, 7.45, "skuteczność powyżej 50% = teoretycznie zysk", 26, GREY, "Inter", alpha=0)
+    T_SL, T_STR, T_RR, T_POD = 2.6, 3.2, 4.0, 5.2
+
+    def update(t):
+        r.faza_tp(1.6)                       # stan 1_03 tuż przed ruchem ceny po wejściu
+        r.l2.do(0)
+        r.hit.set_alpha(0)
+        r.ring.set_data([], [])
+        spad.do(lin(t, 0.3, T_SL))
+        hit.set_alpha(1.0 if t >= T_SL else 0.0)
+        RegulaABC._ring(ring, fx(42), fy(sl), t, T_SL)
+        u = lin(t, T_SL, T_SL + 0.6)
+        r.tsl.set_fontsize(30 * (1 + 0.25 * np.sin(np.pi * u)))
+        r.top2.set_alpha(1 - gladko(t, T_RR - 0.4, T_RR))
+        v = gladko(t, T_STR, T_STR + 0.7)
+        kropka.set_alpha(gladko(t, T_STR - 0.2, T_STR))
+        if v > 0:
+            yg, yd = fy(e) + (fy(tp) - fy(e)) * v, fy(e) - (fy(e) - fy(sl)) * v
+            s_gora.set_data([xa, xa], [fy(e), yg - 0.12])
+            s_dol.set_data([xa, xa], [fy(e), yd + 0.12])
+            g_gora.set_data([xa], [yg - 0.1])
+            g_dol.set_data([xa], [yd + 0.1])
+        else:
+            for a in (s_gora, s_dol, g_gora, g_dol):
+                a.set_data([], [])
+        a_rr = gladko(t, T_RR, T_RR + 0.4)
+        rr.pokaz(rr.n, a_rr)
+        pod.set_alpha(gladko(t, T_POD, T_POD + 0.5))
+
+    return sc, update, 7.5
+
+
 # ============================================================
 # 2. JEST JEDEN PROBLEM
 # ============================================================
@@ -3320,6 +3379,9 @@ SCENY = [
          "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("1_03_tp_sl", a_tp_sl, "1. „Z tego robię strategię…”: wejście, TP i SL po 3,4%, cena dochodzi do TP",
          "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("1_03a_sl_1_do_1", a_sl_1do1, "1. „Jeśli cena zawróci o tę samą wartość… każda skuteczność powyżej 50%…”: "
+         "cena spada do SL (2,6 s), strzałki TP i SL tej samej długości, RYZYKO DO ZYSKU 1 : 1 (4 s), "
+         "„powyżej 50% = zysk” (5,2 s)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("2_01_longi_shorty", a_longi_shorty, "2. Zapas, gdyby raporty TV zawiodły: longi i shorty z badania",
          "summary.csv (5 rynków)"),
     Anim("2_02_schody", a_schody, "2. „Wytłumaczenie jest nudne…”: płaski i pochylony rynek, losowe longi (symulacja)"),

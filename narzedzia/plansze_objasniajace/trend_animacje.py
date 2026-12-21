@@ -2871,6 +2871,8 @@ def a_tytul_pytania(D, wariant: int = 0):
         ln, = sc.ax.plot([], [], color=GREEN, lw=5, solid_capstyle="round")
         pyt.append(dict(nr=nr, tx=tx, ln=ln, x0=xq + w_n + 0.35, w=w_q, y=yy - 0.3))
     akt = {1: 0, 2: 1}.get(wariant)
+    if wariant in (3, 4):
+        return _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant)
 
     def update(t):
         if wariant == 0:
@@ -2900,6 +2902,59 @@ def a_tytul_pytania(D, wariant: int = 0):
                 p["tx"].set_color(mix(FG, DIM, g))
 
     return sc, update, 5.0 if wariant == 0 else 4.0
+
+
+def _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant):
+    """Start z ostatniej klatki 0_02a.
+    wariant 3: tytuł i pytanie 2 znikają, pytanie 1 jedzie na środek i rośnie.
+    wariant 4: start z końca wariantu 3; pytanie 1 przekreślone, znika, na środku zostaje pytanie 2."""
+    YC = H / 2 - 0.25                                    # pytanie samo na ekranie: większe, na środku
+    SKALA = min(1.35, 14.4 / max(w_n + 0.35 + p["w"] for p in pyt))   # najdłuższe mieści się w kadrze
+    h_kr = psize * SKALA / PT * 0.73 * 0.45              # kreska na wysokości środka małych/wielkich liter
+    kreska, = sc.ax.plot([], [], color=RED, lw=7, solid_capstyle="round", zorder=6)
+
+    def poloz(p, u, alpha=1.0):
+        """u = 0: miejsce z 0_02a, u = 1: sam na środku (SKALA)."""
+        k = 1 + (SKALA - 1) * u
+        szer = (w_n + 0.35 + p["w"]) * SKALA
+        x_cel = W / 2 - szer / 2
+        x_nr = p["x0"] - w_n - 0.35
+        x = x_nr + (x_cel - x_nr) * u
+        y = p["y"] + 0.3 + (YC - p["y"] - 0.3) * u
+        p["nr"].set_position((x, y))
+        p["nr"].set_fontsize(64 * k)
+        p["tx"].set_position((x + (w_n + 0.35) * k, y))
+        p["tx"].set_fontsize(psize * k)
+        p["nr"].set_alpha(alpha)
+        p["tx"].set_alpha(alpha)
+        return x + (w_n + 0.35) * k, y, p["w"] * k
+
+    def update(t):
+        if wariant == 3:
+            g = 1 - gladko(t, 0.2, 0.7)
+            for e in (tr, dw, mo):
+                e.set_alpha(g)
+            poloz(pyt[1], 0.0, g)
+            poloz(pyt[0], gladko(t, 0.6, 1.4))
+            return
+        for e in (tr, dw, mo):
+            e.set_alpha(0)
+        T_KR, T_ZNIKA, T_DRUGIE = 0.4, 1.6, 2.1
+        g = gladko(t, T_KR, T_KR + 0.4)
+        a1 = 1 - gladko(t, T_ZNIKA, T_ZNIKA + 0.45)
+        x, y, w = poloz(pyt[0], 1.0, a1)
+        pyt[0]["tx"].set_color(mix(FG, GREY, g))
+        pyt[0]["nr"].set_color(mix(GREEN, GREY, g))
+        u = lin(t, T_KR, T_KR + 0.4)
+        kreska.set_data(([x - 0.15, x - 0.15 + (w + 0.3) * u], [y + h_kr] * 2) if u > 0 else ([], []))
+        kreska.set_alpha(a1)
+        a2 = gladko(t, T_DRUGIE, T_DRUGIE + 0.5)
+        poloz(pyt[1], 1.0, a2)
+        _, y2, _ = poloz(pyt[1], 1.0, a2)
+        for e in (pyt[1]["nr"], pyt[1]["tx"]):
+            e.set_y(y2 - 0.3 * (1 - a2))
+
+    return sc, update, 3.5 if wariant == 3 else 5.0
 
 
 def a_napis(tekst: str, font: str = TITLE_FONT, size: float = 110, kolor=FG, weight="normal"):
@@ -3335,6 +3390,10 @@ SCENY = [
          "pytanie podkreślone, drugie wyszarzone"),
     Anim("0_02c_pytanie_2", lambda D: a_tytul_pytania(D, 2), "3. „Teraz drugie pytanie…”: drugie pytanie "
          "podkreślone, pierwsze wyszarzone"),
+    Anim("0_02d_tylko_pytanie_1", lambda D: a_tytul_pytania(D, 3), "1. „Odpowiedzmy na pierwsze pytanie.”: z końca "
+         "0_02a znika tytuł i pytanie 2, pytanie 1 jedzie na środek"),
+    Anim("0_02e_pytanie_1_przekreslone", lambda D: a_tytul_pytania(D, 4), "3. „Teraz drugie pytanie…”: pytanie 1 "
+         "przekreślone (0,4 s), znika, na środku zostaje pytanie 2 (ok. 2,1 s)"),
     Anim("1_02_regula_abc_najazd", najazd(a_regula_abc, (0.55, 0.5)), "1. „Strategia sprawdza, czy po przebiciu "
          "szczytu B…”: wolny najazd na ostatnią klatkę 1_02 (A)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("2_03_trend_czy_schody_najazd", najazd(a_trend_czy_schody, (0.5, 0.5)), "3. „A dokładniej: czy daje coś "

@@ -999,6 +999,47 @@ def a_tp_sl(D):
     return sc, r.faza_tp, 7.5
 
 
+def a_typowy_ruch(D):
+    """„Kontynuacja jest wtedy, gdy cena poruszy się dalej o swój typowy ruch z dwóch tygodni. Dla złota to 3,4%,
+    dla SPX 3,7%.”: nagłówek i dwie karty, liczby (próg z summary.csv) odliczane od zera."""
+    try:
+        df = D.s5()
+        progi = [float(wiersz(df, ZLOTO_5)["prog_pct"]), float(wiersz(df, "S&P 500")["prog_pct"])]
+    except Brak:
+        progi = [3.39, 3.68]
+    sc = Scena()
+    tyt = sc.tekst(W / 2, 7.75, "TYPOWY RUCH Z DWÓCH TYGODNI", 60, alpha=0)
+    karty = []
+    for i, (nazwa, v) in enumerate(zip(["ZŁOTO", "SPX"], progi)):
+        x = 1.3 + i * 7.0
+        t0 = 0.6 + 0.5 * i
+        els = [sc.panel(x, 1.6, 6.4, 4.9, PANEL, r=0.25, alpha=0),
+               sc.tekst(x + 3.2, 5.5, nazwa, 54, GREY, alpha=0)]
+        liczba = sc.tekst(x + 3.2, 3.55, "", 190, GREEN, alpha=0)
+        kreska, = sc.ax.plot([], [], color=GREEN, lw=4, solid_capstyle="round", alpha=0.6)
+        karty.append((els, liczba, kreska, x, v, t0))
+
+    def update(t):
+        a = gladko(t, 0.1, 0.5)
+        tyt.set_alpha(a)
+        tyt.set_y(7.75 + 0.2 * (1 - a))
+        for els, liczba, kreska, x, v, t0 in karty:
+            u = gladko(t, t0, t0 + 0.5)
+            for e in els:
+                e.set_alpha(u)
+            els[0].set_y(1.6 - 0.4 * (1 - u))
+            els[1].set_y(5.5 - 0.4 * (1 - u))
+            liczba.set_y(3.55 - 0.4 * (1 - u))
+            c = gladko(t, t0 + 0.2, t0 + 1.4)        # odliczanie 0 → próg
+            liczba.set_alpha(u)
+            with jezyk.surowo():
+                liczba.set_text(f"{pl(v * c)}%")
+            w = 3.6 * gladko(t, t0 + 1.3, t0 + 1.8)
+            kreska.set_data(([x + 3.2 - w / 2, x + 3.2 + w / 2], [2.0, 2.0]) if w > 0 else ([], []))
+
+    return sc, update, 4.5
+
+
 def a_sl_1do1(D):
     """„Jeśli cena zawróci o tę samą wartość, trend się nie utrzymał. Take profit i stop loss są więc tak samo daleko…”:
     start jak 1_03 (strefy TP i SL już są), cena jedzie w dół do stop lossu, potem strzałki: tyle samo w górę
@@ -3382,6 +3423,8 @@ SCENY = [
     Anim("1_03a_sl_1_do_1", a_sl_1do1, "1. „Jeśli cena zawróci o tę samą wartość… każda skuteczność powyżej 50%…”: "
          "cena spada do SL (2,6 s), strzałki TP i SL tej samej długości, RYZYKO DO ZYSKU 1 : 1 (4 s), "
          "„powyżej 50% = zysk” (5,2 s)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("1_03b_typowy_ruch", a_typowy_ruch, "1. „…typowy ruch z dwóch tygodni. Dla złota to 3,4 procent, dla SPX "
+         "3,7 procent.”: dwie karty, liczby odliczane od zera", "prog_pct z summary.csv (5 rynków), bez pliku 3,4 i 3,7%"),
     Anim("2_01_longi_shorty", a_longi_shorty, "2. Zapas, gdyby raporty TV zawiodły: longi i shorty z badania",
          "summary.csv (5 rynków)"),
     Anim("2_02_schody", a_schody, "2. „Wytłumaczenie jest nudne…”: płaski i pochylony rynek, losowe longi (symulacja)"),

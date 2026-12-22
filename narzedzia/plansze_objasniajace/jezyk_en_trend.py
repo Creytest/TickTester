@@ -51,6 +51,7 @@ DOKLADNE = {
     "jak często cena doszła do take profitu przed stop lossem": "how often price hit take profit before stop loss",
     "50% = na zero, bo TP i SL są tak samo daleko": "50% = break-even, because TP and SL are equally far",
     "ZŁOTO": "GOLD",
+    "TYPOWY RUCH Z DWÓCH TYGODNI": "TYPICAL TWO-WEEK MOVE",
     "złoto": "gold",
     "LONGI": "LONGS",
     "SHORTY": "SHORTS",

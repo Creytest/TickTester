@@ -3294,6 +3294,270 @@ def a_trend_dziala(D):
     return sc, update, T_KON
 
 
+# ---------- dodatki 23.12: miejsca w skrypcie bez animacji ----------
+
+def _ptaszek(ax, x, y, h, color=GREEN, lw=22, zorder=8):
+    """Ptaszek rysowany jednym pociągnięciem (x, y = lewy dolny róg, h = wysokość). Zwraca funkcję u → rysuj."""
+    pkt = np.array([[x + 0.04 * h, y + 0.50 * h], [x + 0.38 * h, y + 0.12 * h], [x + 0.98 * h, y + 0.98 * h]])
+    ln, = ax.plot([], [], color=color, lw=lw, solid_capstyle="round", solid_joinstyle="round", zorder=zorder)
+
+    def rysuj(u):
+        if u <= 0:
+            ln.set_data([], [])
+        elif u < 0.35:
+            p = pkt[0] + (pkt[1] - pkt[0]) * (u / 0.35)
+            ln.set_data([pkt[0][0], p[0]], [pkt[0][1], p[1]])
+        else:
+            p = pkt[1] + (pkt[2] - pkt[1]) * ((u - 0.35) / 0.65)
+            ln.set_data([pkt[0][0], pkt[1][0], p[0]], [pkt[0][1], pkt[1][1], p[1]])
+    rysuj.ln = ln
+    return rysuj
+
+
+def a_moneta_zamiast_trendu(D):
+    """„Zamiast grać zgodnie z trendem, o wejściu decyduje… rzut monetą. Strategia wchodzi w losowych dniach”:
+    wykres A-B-C z 1_02, reguła (A, B, C, wejście nad B) gaśnie, nad wykresem rzuty monetą: orzeł = wejście
+    w losowy dzień, reszka = nic. Bez napisów."""
+    sc = Scena()
+    r = RegulaABC(sc, _prog_zlota(D))
+    sc.tekst(W / 2, 0.45, "ilustracja", 18, GREY, "Inter")
+    fx, fy, p = r.fx, r.fy, r.p
+    regula = [e for _, els in r.pkt for e in els] + [r.ac, r.bpoz, r.bpoz_txt]
+    dni, wyniki = [3, 9, 13, 18, 24, 28], "OROORO"
+    T_GASNIE, T_RZUT, ODST = (0.3, 1.0), 1.2, 0.75
+    monety, wejscia = [], []
+    for k, (d, w) in enumerate(zip(dni, wyniki)):
+        y = fy(p[d]) + 1.05
+        monety.append((Moneta(sc.ax, fx(d), y, 0.34, w, size=24), T_RZUT + ODST * k, w, d))
+        wej, = sc.ax.plot([fx(d)], [fy(p[d])], "o", ms=17, color=GREEN, mec=BG, mew=2.5, zorder=7, alpha=0)
+        wejscia.append(wej)
+    ring, = sc.ax.plot([], [], "o", mfc="none", mec=GREEN, mew=3, zorder=7)
+
+    def update(t):
+        r.faza_abc(INF)
+        r.top1.set_alpha(0)
+        g = gladko(t, *T_GASNIE)
+        for e in regula:
+            e.set_alpha((e.get_alpha() or 1.0) * (1 - 0.85 * g))
+        r.wej.set_alpha(1 - g)                        # wejście z reguły znika
+        r.ring.set_data([], [])
+        ostatni = None
+        for (m, t0, w, d), wej in zip(monety, wejscia):
+            pojaw = gladko(t, t0 - 0.35, t0)
+            m.e.set_alpha(pojaw)
+            m.update(t, t0, dur=0.5, wysokosc=0.35)
+            ladowanie = t0 + 0.5
+            if w == "O":
+                wej.set_alpha(1.0 if t >= ladowanie else 0.0)
+                if t >= ladowanie:
+                    ostatni = (fx(d), fy(p[d]), ladowanie)
+            else:                                     # reszka: moneta gaśnie, wejścia nie ma
+                m.e.set_alpha(pojaw * (1 - 0.6 * gladko(t, ladowanie + 0.2, ladowanie + 0.5)))
+                m.txt.set_alpha(m.txt.get_alpha() * (1 - 0.6 * gladko(t, ladowanie + 0.2, ladowanie + 0.5)))
+        if ostatni:
+            RegulaABC._ring(ring, ostatni[0], ostatni[1], t, ostatni[2])
+
+    return sc, update, T_RZUT + ODST * len(dni) + 1.5
+
+
+def a_zloto_x10(D):
+    """„Złoto w długim terminie rośnie. Od 2003 roku podrożało ponad dziesięciokrotnie”: cena złota rysuje się
+    od 2003 roku, przy końcu linii jedzie mnożnik ×1 → ×N, na końcu poziom startu i klamra z mnożnikiem."""
+    cl = D.zamkniecia(ZLOTO_5, "2003-08-04", "2025-12-31")
+    if cl is None or len(cl) < 100:
+        raise Brak("brak zamknięć złota (XAUUSD) od 2003 roku")
+    v = cl.to_numpy(float)
+    N = len(v)
+    krok = max(1, N // 900)
+    idx = np.r_[np.arange(0, N, krok), N - 1]
+    sc = Scena(dane=True)
+    ax = sc.ax
+    X0, X1, YB, YT = 1.0, 13.2, 1.4, 7.6
+    lo, hi = 0.0, v.max() * 1.04
+    fx = lambda i: X0 + (X1 - X0) * np.asarray(i) / (N - 1)  # noqa: E731
+    fy = lambda x: YB + (YT - YB) * (np.asarray(x) - lo) / (hi - lo)  # noqa: E731
+    linia = Linia(ax, fx(idx), fy(v[idx]), color=YELLOW, lw=3.2, zorder=4)
+    daty = cl.index
+    sc.tekst(X0, YB - 0.45, str(daty[0].year), 26, FG, "Inter", "semibold")
+    sc.tekst(X1, YB - 0.45, str(daty[-1].year), 26, FG, "Inter", "semibold")
+    ax.plot([X0, X1], [YB, YB], color=DIM, lw=2)
+    start, = ax.plot([], [], color=GREY, lw=2, ls=(0, (6, 5)), zorder=2)
+    mnoz = sc.tekst(X0, YB, "", 64, YELLOW, ha="left", alpha=0, zorder=6)
+    xk = X1 + 0.45
+    klamra, = ax.plot([], [], color=FG, lw=3, zorder=5, solid_joinstyle="miter")
+    wynik_m = v[-1] / v[0]
+    with jezyk.surowo():
+        koniec = sc.tekst(xk + 0.25, (fy(v[0]) + fy(v[-1])) / 2, f"×{wynik_m:.0f}", 96, YELLOW, ha="left",
+                          alpha=0, zorder=6)
+    T_RYS, T_KL = (0.3, 4.3), 4.6
+
+    def update(t):
+        u = lin(t, *T_RYS)
+        xe, ye = linia.do(u)
+        i = int(round(u * (N - 1)))
+        m = v[min(i, N - 1)] / v[0]
+        a = gladko(t, 0.5, 0.9) * (1 - gladko(t, T_KL, T_KL + 0.4))
+        with jezyk.surowo():
+            mnoz.set_text(f"×{m:.1f}".replace(".", ","))
+        mnoz.set_position((min(xe - 0.6, X1 - 2.6), min(ye + 0.55, YT + 0.2)))
+        mnoz.set_alpha(a)
+        g = gladko(t, T_KL, T_KL + 0.6)
+        start.set_data(([X0, X0 + (xk - X0) * g], [fy(v[0])] * 2) if g > 0 else ([], []))
+        k = gladko(t, T_KL + 0.4, T_KL + 1.0)
+        if k > 0:
+            y0, y1 = fy(v[0]), fy(v[0]) + (fy(v[-1]) - fy(v[0])) * k
+            klamra.set_data([xk - 0.15, xk, xk, xk - 0.15], [y0, y0, y1, y1])
+        else:
+            klamra.set_data([], [])
+        koniec.set_alpha(gladko(t, T_KL + 0.9, T_KL + 1.3))
+
+    return sc, update, T_KL + 3.0
+
+
+def _os_pasa(sc, D):
+    """Oś i skala jak w 3_04_pas (te same lo/hi), żeby cięcie na 3_04a było niewidoczne."""
+    row = wiersz(D.s5(), ZLOTO_5)
+    w = wynik(row)
+    lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=35, min_hi=65, zapas=8)
+    X0, X1, YA = 1.0, 15.0, 1.7
+    fx = lambda q: X0 + (X1 - X0) * (np.asarray(q) - lo) / (hi - lo)  # noqa: E731
+    ax = sc.ax
+    ax.plot([X0, X1], [YA, YA], color=DIM, lw=2.5)
+    for q in np.arange(lo, hi + 0.1, 5):
+        ax.plot([fx(q)] * 2, [YA - 0.08, YA + 0.08], color=DIM, lw=2.5)
+        sc.tekst(fx(q), YA - 0.36, f"{q:.0f}%", 18, GREY, "Inter")
+    return w, fx, YA
+
+
+def a_wyniki_wykresow(D):
+    """„Na każdym z tych wykresów sprawdzimy… Na jednym wyjdzie 48%, na innym 52%”: mały wykres z monety
+    rysuje się nad osią, jego wynik zamienia się w kropkę i spada na oś; dwa pierwsze wolno (48 i 52%),
+    potem coraz szybciej. Oś i skala jak w 3_04, więc dalej idzie 3_04a_pas_chmura."""
+    sc = Scena(dane=True)
+    ax = sc.ax
+    w, fx, YA = _os_pasa(sc, D)
+    rng = np.random.default_rng(23)
+    sd = (w.gora - w.dol) / 3.92
+    wart = [48.0, 52.0] + list(np.round(rng.normal(w.srodek, sd, 22)))
+    PX0, PX1, PY0, PY1 = 5.6, 10.4, 4.3, 7.4
+    ramka = sc.panel(PX0 - 0.25, PY0 - 0.25, PX1 - PX0 + 0.5, PY1 - PY0 + 0.5, PANEL, r=0.2, alpha=0, zorder=1)
+    # plan: (t_start, czas rysowania, wartość); pierwsze dwa wolno, potem przyspiesza
+    plan, t = [], 0.4
+    for k, q in enumerate(wart):
+        dur = 1.3 if k < 2 else max(0.18, 0.7 * 0.8 ** (k - 2))
+        plan.append((t, dur, q))
+        t += dur + (0.9 if k < 2 else 0.12)
+    T_KON = t + 1.0
+    wykresy = []
+    for k in range(len(wart)):
+        n = 90
+        y = np.cumsum(rng.normal(0.02, 0.35, n))
+        y = (y - y.min()) / (y.max() - y.min() + 1e-9)
+        wykresy.append(Linia(ax, np.linspace(PX0, PX1, n), PY0 + 0.15 + (PY1 - PY0 - 0.3) * y, color=FG, lw=2.4,
+                             zorder=3))
+    liczba = sc.tekst(PX1 + 0.6, (PY0 + PY1) / 2, "", 64, FG, ha="left", alpha=0, zorder=6)
+    kropka, = ax.plot([], [], "o", ms=16, color=FG, zorder=7)
+    lezace = ax.scatter([], [], s=150, color=FG, linewidths=0, zorder=4)
+    stos: dict = {}
+    pozycje = []
+    for t0, dur, q in plan:
+        j = stos.get(q, 0)
+        stos[q] = j + 1
+        pozycje.append((float(fx(q)), YA + 0.2 + 0.25 * j))
+
+    def update(t):
+        ramka.set_alpha(gladko(t, 0.1, 0.4) * (1 - gladko(t, T_KON - 0.9, T_KON - 0.4)))   # na końcu sama oś
+        lez = []
+        aktywny = None
+        for k, ((t0, dur, q), (xd, yd)) in enumerate(zip(plan, pozycje)):
+            t_wynik, t_spad = t0 + dur, t0 + dur + (0.45 if k < 2 else 0.08)
+            t_lad = t_spad + (0.45 if k < 2 else 0.25)
+            if t0 <= t < t_lad:
+                aktywny = (k, t0, dur, q, xd, yd, t_wynik, t_spad, t_lad)
+            if t >= t_lad:
+                lez.append((xd, yd))
+            if not (t0 <= t < t_lad):
+                wykresy[k].do(0)
+        lezace.set_offsets(np.array(lez) if lez else np.empty((0, 2)))
+        if aktywny is None:
+            liczba.set_alpha(0)
+            kropka.set_data([], [])
+            return
+        k, t0, dur, q, xd, yd, t_wynik, t_spad, t_lad = aktywny
+        wykresy[k].do(lin(t, t0, t_wynik))
+        if t >= t_spad:
+            wykresy[k].ln.set_alpha(1 - lin(t, t_spad, t_lad))
+        else:
+            wykresy[k].ln.set_alpha(1)
+        with jezyk.surowo():
+            liczba.set_text(f"{q:.0f}%")
+        liczba.set_alpha(gladko(t, t_wynik, t_wynik + 0.12) * (1 - lin(t, t_spad, t_spad + 0.1)))
+        u = lin(t, t_spad, t_lad)
+        if t >= t_spad:
+            x0, y0 = PX1 + 1.4, (PY0 + PY1) / 2
+            kropka.set_data([x0 + (xd - x0) * u], [y0 + (yd - y0) * u ** 2])
+        else:
+            kropka.set_data([], [])
+
+    return sc, update, T_KON
+
+
+def a_gdzie_zloto(D):
+    """„Na koniec sprawdzimy, gdzie wypada prawdziwe złoto. Jeśli mieści się w zakresie… Jeśli jest powyżej…”:
+    gotowa chmura z pasem (koniec 3_04a), z prawej spoza kadru wjeżdża złota kreska z „?”: najpierw w pas
+    (obok niej żółte schody = nic ponad schody), potem nad pas (zielona, ptaszek = trend istnieje).
+    Pozycje są przykładowe, prawdziwy wynik złota pokazuje dopiero 3_04b."""
+    sc, baza, _ = a_pas(D, "chmura")
+    ax = sc.ax
+    w = wynik(wiersz(D.s5(), ZLOTO_5))
+    lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=35, min_hi=65, zapas=8)
+    fx = lambda q: 1.0 + 14.0 * (np.asarray(q) - lo) / (hi - lo)  # noqa: E731
+    x_in, x_out = float(fx((w.dol + w.gora) / 2 + 2)), float(fx(min(w.gora + 5, hi - 1)))
+    x_start = W + 1.0
+    kreska, = ax.plot([], [], color=YELLOW, lw=6, zorder=8, solid_capstyle="round")
+    pyt = sc.tekst(x_start, 6.65, "?", 70, YELLOW, zorder=9)
+    # mini schody obok kreski (to tylko schody)
+    st_x = np.array([0, 0.35, 0.35, 0.7, 0.7, 1.05, 1.05, 1.4])
+    st_y = np.array([0, 0, 0.3, 0.3, 0.6, 0.6, 0.9, 0.9])
+    schody, = ax.plot([], [], color=YELLOW, lw=5, zorder=9, solid_joinstyle="miter")
+    krawedz, = ax.plot([], [], color=GREEN, lw=3, ls=(0, (6, 4)), zorder=6)
+    ptaszek = _ptaszek(ax, 0, 0, 1.0, GREEN, 20, 10)
+    T_IN, T_SCH, T_OUT, T_PT = (0.4, 1.6), 2.0, (4.4, 5.4), 5.6
+    YT, YD = 6.2, 1.55
+
+    def update(t):
+        baza(INF)
+        u_in, u_out = gladko(t, *T_IN), gladko(t, *T_OUT)
+        x = x_start + (x_in - x_start) * u_in + (x_out - x_in) * u_out
+        kol = mix(YELLOW, GREEN, gladko(t, T_OUT[1] - 0.2, T_OUT[1] + 0.2))
+        kreska.set_data([x, x], [YT, YD])
+        kreska.set_color(kol)
+        pyt.set_x(x)
+        pyt.set_color(kol)
+        pyt.set_alpha(1 - gladko(t, T_PT, T_PT + 0.3))
+        a = gladko(t, T_SCH, T_SCH + 0.4) * (1 - gladko(t, T_OUT[0], T_OUT[0] + 0.3))
+        schody.set_data(x + 0.45 + st_x, 4.3 + st_y)
+        schody.set_alpha(a)
+        k = gladko(t, T_OUT[0] + 0.3, T_OUT[0] + 0.8)
+        xg = float(fx(w.gora))
+        krawedz.set_data(([xg, xg], [YD, YD + (YT - YD) * k]) if k > 0 else ([], []))
+        ptaszek.ln.set_data([], [])
+        h = 1.0
+        ptaszek_x, ptaszek_y = x - h / 2, 6.15
+        u = lin(t, T_PT, T_PT + 0.4)
+        if u > 0:
+            pkt = np.array([[ptaszek_x + 0.04 * h, ptaszek_y + 0.50 * h], [ptaszek_x + 0.38 * h, ptaszek_y + 0.12 * h],
+                            [ptaszek_x + 0.98 * h, ptaszek_y + 0.98 * h]])
+            if u < 0.35:
+                q = pkt[0] + (pkt[1] - pkt[0]) * (u / 0.35)
+                ptaszek.ln.set_data([pkt[0][0], q[0]], [pkt[0][1], q[1]])
+            else:
+                q = pkt[1] + (pkt[2] - pkt[1]) * ((u - 0.35) / 0.65)
+                ptaszek.ln.set_data([pkt[0][0], pkt[1][0], q[0]], [pkt[0][1], pkt[1][1], q[1]])
+
+    return sc, update, T_PT + 2.4
+
+
 RADY_V2 = [   # kolejność i treść jak w skrypcie 16.12
     ("ZANIM ZAGRASZ SHORT, SPRAWDŹ SCHODY",
      "Na rosnącym rynku short jedzie pod prąd ruchomych schodów."),
@@ -3533,6 +3797,15 @@ SCENY = [
          "ponad schody?”: wolny najazd na TREND CZY SCHODY? (A)"),
     Anim("1_02a_trend_dziala", a_trend_dziala, "1. „Wygląda na to, że trend działa…”: TREND DZIAŁA + zielony "
          "ptaszek, znika ok. 4,3 s (cisza), wraca z żółtym pytajnikiem ok. 6 s na „Jest tylko jeden mały problem”"),
+    Anim("1_03c_moneta_zamiast_trendu", a_moneta_zamiast_trendu, "0. „Zamiast grać zgodnie z trendem, o wejściu "
+         "decyduje… rzut monetą”: reguła A-B-C gaśnie, rzuty monetą nad wykresem, orzeł = wejście w losowy dzień"),
+    Anim("2_04a_zloto_x10", a_zloto_x10, "2. „Od 2003 roku podrożało ponad dziesięciokrotnie”: cena złota z mnożnikiem "
+         "przy końcu linii, klamra ×N", "zamknięcia XAUUSD od 2003 (jak 4_02)"),
+    Anim("3_04c_wyniki_wykresow", a_wyniki_wykresow, "3. „Na każdym z tych wykresów… Na jednym wyjdzie 48%, na innym "
+         "52%”: wynik wykresu spada kropką na oś, potem coraz szybciej (dalej 3_04a_pas_chmura)", "summary.csv (5 rynków)"),
+    Anim("3_04d_gdzie_zloto", a_gdzie_zloto, "3. „Na koniec sprawdzimy, gdzie wypada prawdziwe złoto. Jeśli mieści się "
+         "w zakresie… Jeśli jest powyżej…”: złota kreska z „?” wjeżdża w pas (schody), potem nad pas (ptaszek)",
+         "summary.csv (5 rynków)"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

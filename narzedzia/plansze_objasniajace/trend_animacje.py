@@ -1920,10 +1920,14 @@ def _monety_z(r: np.ndarray, seed: int) -> np.ndarray:
 
 
 def a_us500_monety(D):
-    """S&P 500 z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
+    """Złoto (XAUUSD, okres badania) z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
     inne dzień po dniu, ale na tych samych schodach. Na koniec 1000 wykresów z monety (rysowane z licznikiem,
-    jak w narracji) i ich średnia. Pod osią klamra „N LAT” od pierwszego do ostatniego roku."""
-    cl = D.spx()
+    jak w narracji) i ich średnia. Pod osią klamra „N LAT” od pierwszego do ostatniego roku.
+    Nazwa pliku zostaje 3_06_us500_monety (jest na timeline w DaVinci), choć od 23.12 to złoto jak w narracji."""
+    row = wiersz(D.s5(), ZLOTO_5)
+    cl = D.zamkniecia(ZLOTO_5, row["start"], row["koniec"])
+    if cl is None or len(cl) < 100:
+        raise Brak("brak zamknięć złota (XAUUSD) za okres badania")
     lg = np.log(cl.to_numpy())
     r = np.diff(lg)
     prawdziwy = lg - lg[0]
@@ -1989,7 +1993,7 @@ def a_us500_monety(D):
                      ha="left", alpha=0)
     glowna = Linia(ax, fx(idx), fy(prawdziwy[idx]), color=FG, lw=2.6, zorder=4)
     serie = [prawdziwy] + pokazowe
-    nazwy = ["S&P 500", "MONETA 1", "MONETA 2", "MONETA 3"]
+    nazwy = ["ZŁOTO", "MONETA 1", "MONETA 2", "MONETA 3"]
     etyk = [sc.tekst(X0, 8.25, nz, 56, ha="left", alpha=0) for nz in nazwy]
     sc.tekst(0.6, 0.3, f"{daty[0].year}–{daty[-1].year}, skala log. · wykres z monety: te same dzienne ruchy, "
              "kierunek z rzutu, średni wzrost zostaje", 16, GREY, "Inter", ha="left")
@@ -3738,8 +3742,8 @@ SCENY = [
          "summary.csv (5 rynków)"),
     Anim("3_05_orzel_reszka", a_orzel_reszka, "3. „Każdy rzut to jeden prawdziwy dzień złota…”: orzeł zostawia "
          "świecę, reszka ją odwraca (ilustracja)"),
-    Anim("3_06_us500_monety", a_us500_monety, "3. „Zostają schody, znika tylko pamięć…”: S&P 500 na schodach, potem "
-         "moneta 1, 2, 3, potem 1000 wykresów z monety z licznikiem i ich średnia, klamra „N LAT” pod osią", "świece S&P 500 (yahoo:^GSPC, jak w badaniu --szeroki)"),
+    Anim("3_06_us500_monety", a_us500_monety, "3. „Bierzemy więc ponad 20 lat złota i robimy z nich 1000 wykresów…”: złoto na schodach, potem "
+         "moneta 1, 2, 3, potem 1000 wykresów z monety z licznikiem i ich średnia, klamra „N LAT” pod osią", "zamknięcia XAUUSD za okres badania (summary.csv, 5 rynków)"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

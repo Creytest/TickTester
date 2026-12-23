@@ -193,6 +193,8 @@ DOKLADNE = {
 _MIES = r"(\d{4}-\d{2}-\d{2})"
 
 WZORCE = [   # regex na cały napis (liczby już po angielsku: 3.4, 4,850)
+    (r"([\d,]+) WYKRES(?:Y|ÓW)? Z MONETY", lambda m: f"{m[1]} {_l(m[1], 'COIN CHART', 'COIN CHARTS')}"),
+    (r"średnia z ([\d,]+) wykresów z monety", r"average of \1 coin charts"),
     (r"KUPUJESZ NA ZAMKNIĘCIU · TP I SL PO ([\d.]+)%", r"BUY ON THE CLOSE · TP AND SL AT \1%"),
     (r"TAKE PROFIT \+([\d.]+)%", r"TAKE PROFIT +\1%"),
     (r"STOP LOSS −([\d.]+)%", r"STOP LOSS −\1%"),

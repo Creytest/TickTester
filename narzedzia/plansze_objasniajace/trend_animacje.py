@@ -1921,7 +1921,8 @@ def _monety_z(r: np.ndarray, seed: int) -> np.ndarray:
 
 def a_us500_monety(D):
     """S&P 500 z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
-    inne dzień po dniu, ale na tych samych schodach. Na koniec 60 monet i ich średnia."""
+    inne dzień po dniu, ale na tych samych schodach. Na koniec 1000 wykresów z monety (rysowane z licznikiem,
+    jak w narracji) i ich średnia. Pod osią klamra „N LAT” od pierwszego do ostatniego roku."""
     cl = D.spx()
     lg = np.log(cl.to_numpy())
     r = np.diff(lg)
@@ -1931,13 +1932,14 @@ def a_us500_monety(D):
     # do pokazania trzy losowania, które najbliżej trzymają się schodów (z 2000), na tło 60 zwykłych
     odch = sorted((np.abs(_monety_z(r, s) - dryf).max(), s) for s in range(1, 2001))
     pokazowe = [_monety_z(r, s) for _, s in odch[:3]]
-    tlo = [_monety_z(r, 10000 + s) for s in range(60)]
-    srednia = np.mean(tlo, axis=0)
+    N_TLO = 1000
     krok = max(1, N // 1200)
     idx = np.r_[np.arange(0, N, krok), N - 1]
+    tlo = np.array([_monety_z(r, 10000 + s)[idx] for s in range(N_TLO)])   # tylko punkty do rysowania
+    srednia = tlo.mean(axis=0)
     sc = Scena(dane=True)
     ax = sc.ax
-    X0, X1, YB, YT = 1.0, 14.6, 1.25, 7.3
+    X0, X1, YB, YT = 1.0, 14.6, 1.75, 7.3
     wszystkie = [prawdziwy, dryf] + pokazowe
     lo = min(s.min() for s in wszystkie) - 0.1
     hi = max(s.max() for s in wszystkie) + 0.1
@@ -1946,12 +1948,26 @@ def a_us500_monety(D):
     okno = Rectangle((X0 - 0.05, YB - 0.05), X1 - X0 + 0.1, YT - YB + 0.1, transform=ax.transData, fc="none",
                      ec="none")
     ax.add_patch(okno)
-    # lata
+    # lata: co 5 lat małe podpisy, pod spodem klamra od pierwszego do ostatniego roku z liczbą lat
     daty = cl.index
     for rok in range(daty[0].year + (5 - daty[0].year % 5) % 5, daty[-1].year + 1, 5):
         i = int(np.searchsorted(daty, pd.Timestamp(f"{rok}-01-01")))
-        if 0 < i < N:
-            sc.tekst(fx(i), YB - 0.4, str(rok), 18, GREY, "Inter")
+        if 0.06 * N < i < 0.92 * N:
+            sc.tekst(fx(i), YB - 0.35, str(rok), 18, GREY, "Inter")
+    n_lat = int(round((daty[-1] - daty[0]).days / 365.25))
+    YK = 0.95
+    with jezyk.surowo():
+        lat_s = count_text(n_lat, "ROK", "LATA", "LAT") if not jezyk.EN else f"{n_lat} YEARS"
+        w_lat = sc.szer(lat_s, 40)
+    xm = (X0 + X1) / 2
+    klamra = [ax.plot([X0, xm - w_lat / 2 - 0.3], [YK, YK], color=FG, lw=2.5, alpha=0)[0],
+              ax.plot([xm + w_lat / 2 + 0.3, X1], [YK, YK], color=FG, lw=2.5, alpha=0)[0],
+              ax.plot([X0, X0], [YK - 0.18, YK + 0.18], color=FG, lw=2.5, alpha=0)[0],
+              ax.plot([X1, X1], [YK - 0.18, YK + 0.18], color=FG, lw=2.5, alpha=0)[0]]
+    with jezyk.surowo():
+        lat_t = sc.tekst(xm, YK, lat_s, 40, FG, alpha=0)
+        rok_t = [sc.tekst(X0, YB - 0.35, str(daty[0].year), 26, FG, "Inter", "semibold", alpha=0),
+                 sc.tekst(X1, YB - 0.35, str(daty[-1].year), 26, FG, "Inter", "semibold", alpha=0)]
     # schody: stopnie wokół linii średniego wzrostu
     n_st = 11
     gr = np.linspace(0, N - 1, n_st + 1)
@@ -1962,13 +1978,14 @@ def a_us500_monety(D):
         sy += [fy(yk), fy(yk)]
     stopnie, = ax.plot(sx, sy, color=YELLOW, lw=4, alpha=0, zorder=2, solid_joinstyle="miter")
     stxt = sc.tekst(fx(N - 1), fy(dryf[-1]) - 0.45, "schody", 24, YELLOW, ha="right", alpha=0)
-    fan = []
-    for m in tlo:
-        l, = ax.plot(fx(idx), fy(m[idx]), color=GREY, lw=1, alpha=0, zorder=1)
-        l.set_clip_path(okno)
-        fan.append(l)
-    sr = Linia(ax, fx(idx), fy(srednia[idx]), color=GREEN, lw=3.5, zorder=5)
-    srtxt = sc.tekst(X0 + 0.1, YT - 0.1, "średnia z 60 wykresów z monety", 22, GREEN, "Inter", "semibold",
+    xs_f = fx(idx)
+    seg = [np.column_stack([xs_f, fy(m)]) for m in tlo]
+    fan = LineCollection([], colors=[GREY], linewidths=1, zorder=1)
+    fan.set_clip_path(okno)
+    ax.add_collection(fan)
+    licznik = sc.tekst(X0, 8.25, "", 56, ha="left", alpha=0)
+    sr = Linia(ax, fx(idx), fy(srednia), color=GREEN, lw=3.5, zorder=5)
+    srtxt = sc.tekst(X0 + 0.1, YT - 0.1, f"średnia z {N_TLO} wykresów z monety", 22, GREEN, "Inter", "semibold",
                      ha="left", alpha=0)
     glowna = Linia(ax, fx(idx), fy(prawdziwy[idx]), color=FG, lw=2.6, zorder=4)
     serie = [prawdziwy] + pokazowe
@@ -1977,6 +1994,7 @@ def a_us500_monety(D):
     sc.tekst(0.6, 0.3, f"{daty[0].year}–{daty[-1].year}, skala log. · wykres z monety: te same dzienne ruchy, "
              "kierunek z rzutu, średni wzrost zostaje", 16, GREY, "Inter", ha="left")
     T_RYS, T_SCH, T_M, ODST, T_FAN = (0.3, 2.8), (3.0, 3.8), 4.8, 2.0, 11.2
+    T_SYP = 3.5                                     # 0 → 1000 wykresów, z przyspieszeniem
 
     def update(t):
         glowna.do(lin(t, *T_RYS))
@@ -1996,16 +2014,26 @@ def a_us500_monety(D):
                 aktywna = k
         for k, e in enumerate(etyk):
             e.set_alpha(gladko(t, 0.0, 0.4) if k == aktywna else 0.0)
+        kl = gladko(t, 0.8, 1.6)                     # klamra lat od początku rysowania
+        for e in klamra + [lat_t] + rok_t:
+            e.set_alpha(kl)
         f = gladko(t, T_FAN, T_FAN + 0.8)
-        for l in fan:
-            l.set_alpha(0.28 * f)
+        u = lin(t, T_FAN, T_FAN + T_SYP)
+        k = int(round(N_TLO * u ** 2.2))
+        if t >= T_FAN + T_SYP:
+            k = N_TLO
+        fan.set_segments(seg[:k])
+        fan.set_alpha(float(np.clip(0.7 / np.sqrt(max(k, 1)), 0.035, 0.7)))
         glowna.ln.set_alpha(1 - 0.7 * f)
-        sr.do(lin(t, T_FAN + 0.6, T_FAN + 1.8))
-        srtxt.set_alpha(gladko(t, T_FAN + 1.6, T_FAN + 2.0))
+        licznik.set_alpha(gladko(t, T_FAN + 0.4, T_FAN + 0.8))
+        licznik.set_text(count_text(max(k, 1), "WYKRES", "WYKRESY", "WYKRESÓW") + " Z MONETY")
+        T_SR = T_FAN + T_SYP + 0.3
+        sr.do(lin(t, T_SR, T_SR + 1.2))
+        srtxt.set_alpha(gladko(t, T_SR + 1.0, T_SR + 1.4))
         for e in etyk:
             e.set_alpha(e.get_alpha() * (1 - f))
 
-    return sc, update, T_FAN + 4.0
+    return sc, update, T_FAN + T_SYP + 4.5
 
 
 # ============================================================
@@ -3447,7 +3475,7 @@ SCENY = [
     Anim("3_05_orzel_reszka", a_orzel_reszka, "3. „Każdy rzut to jeden prawdziwy dzień złota…”: orzeł zostawia "
          "świecę, reszka ją odwraca (ilustracja)"),
     Anim("3_06_us500_monety", a_us500_monety, "3. „Zostają schody, znika tylko pamięć…”: S&P 500 na schodach, potem "
-         "moneta 1, 2, 3 i średnia z 60 monet", "świece S&P 500 (yahoo:^GSPC, jak w badaniu --szeroki)"),
+         "moneta 1, 2, 3, potem 1000 wykresów z monety z licznikiem i ich średnia, klamra „N LAT” pod osią", "świece S&P 500 (yahoo:^GSPC, jak w badaniu --szeroki)"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

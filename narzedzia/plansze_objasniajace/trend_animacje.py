@@ -3562,6 +3562,367 @@ def a_gdzie_zloto(D):
     return sc, update, T_PT + 2.4
 
 
+# ---------- schody ruchome pod muzykę (2_05a) ----------
+# Podkład „drugi drop” (Lyria, 2:56): 115,02 BPM, siatka bitów od 0,0953 s, drop na 32. bicie (0:16,79),
+# tuż przed nim ok. 0,8 s ciszy. Klip zaczyna się na 12. bicie utworu (0:06,36) i kończy na 44. (0:23,05).
+SCHODY_BPM, SCHODY_FAZA = 115.02, 0.0953
+SCHODY_START, SCHODY_DROP, SCHODY_KONIEC = 12, 32, 44     # numery bitów w utworze
+
+
+def a_schody_bit(D):
+    """„Wyobraź sobie, że każdy moment wejścia jest potencjalnym schodkiem…”: ruchome schody z dolarami pod
+    podkład. Schodki przeskakują na bit (przed dropem co pół schodka, w ostatnim takcie co schodek, na bicie
+    ciszy stoją), na dropie błysk, uderzenie kamery i iskry, potem co bit dolar z góry schodów leci banknotem
+    do worka. W tle blade złoto, które rośnie. Bez napisów."""
+    from matplotlib.transforms import Affine2D
+    P = 60.0 / SCHODY_BPM
+    T0 = SCHODY_FAZA + SCHODY_START * P                     # czas utworu na początku klipu
+    bit = lambda n: SCHODY_FAZA + n * P - T0               # noqa: E731  czas klipu n-tego bitu utworu
+    T_DROP, T_KON = bit(SCHODY_DROP), bit(SCHODY_KONIEC)
+    T_CISZA = T_DROP - 0.75
+
+    def ruch_bitu(n):                                       # ile schodków na bicie n
+        if n < SCHODY_DROP - 4:
+            return 0.5
+        if n < SCHODY_DROP - 1:
+            return 1.0
+        if n == SCHODY_DROP - 1:
+            return 0.0                                      # cisza przed dropem: schody stają
+        return 1.0
+
+    def ease(u):                                            # szybki start, miękkie lądowanie
+        return 1 - (1 - u) ** 3
+
+    def s_od(t):
+        s = 0.0
+        for n in range(SCHODY_START, SCHODY_KONIEC + 1):
+            tn = bit(n)
+            if t < tn:
+                break
+            dl = 0.42 * P if n < SCHODY_DROP else 0.3 * P
+            s += ruch_bitu(n) * ease(min(1.0, (t - tn) / dl))
+        return s
+
+    sc = Scena()
+    ax = sc.ax
+    rng = np.random.default_rng(115)
+
+    # --- tło: siatka, blade złoto rosnące w tle, zielona poświata, winieta (rysowane raz) ---
+    for gx in np.arange(0, W + 0.1, 1.0):
+        ax.plot([gx, gx], [0, H], color=DIM, lw=0.8, alpha=0.18, zorder=0)
+    for gy in np.arange(0, H + 0.1, 1.0):
+        ax.plot([0, W], [gy, gy], color=DIM, lw=0.8, alpha=0.18, zorder=0)
+    n_z = 400
+    zr = np.cumsum(rng.normal(0.012, 0.09, n_z))
+    zr = (zr - zr.min()) / (zr.max() - zr.min())
+    zx = np.linspace(-0.2, W + 0.2, n_z)
+    zloto = Linia(ax, zx, 2.6 + 6.0 * zr, color=YELLOW, lw=2.5, alpha=0.22, zorder=0)
+    yy, xx = np.mgrid[0:270, 0:480]
+    cx, cy = 480 * 0.42, 270 * 0.55
+    r = np.hypot((xx - cx) / 480, (yy - cy) / 270)
+    glow = np.zeros((270, 480, 4))
+    glow[..., :3] = to_rgb(GREEN)
+    glow[..., 3] = np.exp(-(r / 0.28) ** 2) * 0.22
+    poswiata = ax.imshow(glow, extent=(0, W, 0, H), origin="lower", zorder=0, interpolation="bilinear")
+    vin = np.zeros((270, 480, 4))
+    vin[..., :3] = to_rgb(BG)
+    rr = np.hypot((xx - 240) / 480, (yy - 135) / 270)
+    vin[..., 3] = np.clip((rr - 0.32) / 0.4, 0, 1) ** 1.6 * 0.85
+    ax.imshow(vin, extent=(0, W, 0, H), origin="lower", zorder=30, interpolation="bilinear")
+
+    # drugie, dalsze schody w tle (wolniej, przygaszone): wypełniają górę kadru
+    TLO_X0, TLO_XT, TLO_Y0, TLO_DX = -0.6, 9.4, 5.0, 0.55
+    TLO_DY = TLO_DX * 0.56
+    tlo_obr = Rectangle((TLO_X0, 0), TLO_XT - TLO_X0, H + 2, fc="none", ec="none")
+    ax.add_patch(tlo_obr)
+    tlo_st = LineCollection([], colors=[DIM], linewidths=2, alpha=0.55, zorder=1)
+    tlo_st.set_clip_path(tlo_obr)
+    ax.add_collection(tlo_st)
+    tlo_hx = np.array([TLO_X0, TLO_XT])
+    ax.plot(tlo_hx, TLO_Y0 + (tlo_hx - TLO_X0) * 0.56 + 0.95, color=GREEN, lw=2.5, alpha=0.16, zorder=1)
+    tlo_monety = ax.scatter([], [], s=130, color=GREEN, alpha=0.22, linewidths=0, zorder=1)
+    # podłoga pod workiem i snop światła z góry
+    ax.plot([11.3, W + 0.5], [0.85, 0.85], color=DIM, lw=2, alpha=0.7, zorder=2)
+    snop = np.zeros((200, 120, 4))
+    snop[..., :3] = to_rgb(YELLOW)
+    sy_, sx_ = np.mgrid[0:200, 0:120]
+    szer_ = 0.18 + 0.82 * (1 - sy_ / 199)               # u dołu szeroki, u góry wąski
+    snop[..., 3] = np.clip(1 - np.abs(sx_ / 119 - 0.5) / (0.5 * szer_), 0, 1) ** 1.5 * (1 - sy_ / 199) ** 0.7 * 0.09
+    swiatlo = ax.imshow(snop, extent=(12.0, 15.5, 0.85, H + 0.5), origin="lower", zorder=1, interpolation="bilinear")
+
+    # --- geometria schodów ---
+    X0, XT, Y0 = 1.0, 11.4, 1.35
+    TG = 0.56
+    DX = 0.86
+    DY = DX * TG
+    YT = Y0 + (XT - X0) * TG
+    diag = lambda x: Y0 + (np.asarray(x) - X0) * TG       # noqa: E731
+    obr = Polygon([(X0, diag(X0) - DY - 0.4), (XT, diag(XT) - DY - 0.4), (XT, diag(XT) + 1.6),
+                   (X0, diag(X0) + 1.6)],
+                  closed=True, fc="none", ec="none")
+    ax.add_patch(obr)
+    # kratownica pod schodami (bok) i szyba balustrady
+    YB0, YBT = Y0 - DY - 0.35, YT - DY - 0.35             # górna krawędź boku tuż pod zębami stopni
+    bok = Polygon([(X0 - 0.6, YB0), (X0, YB0), (XT, YBT), (XT + 0.9, YBT),
+                   (XT + 0.9, YBT - 0.95), (XT, YBT - 0.95), (X0, YB0 - 0.95), (X0 - 0.6, YB0 - 0.95)],
+                  closed=True, fc="#13171D", ec=DIM, lw=2, zorder=2)
+    ax.add_patch(bok)
+    for k in range(14):                                     # przetłoczenia na boku
+        xa = X0 + 0.35 + k * 0.75
+        if xa > XT - 0.3:
+            break
+        ax.plot([xa, xa + 0.35], [diag(xa) - DY - 1.2, diag(xa + 0.35) - DY - 0.6], color=DIM, lw=1.5, alpha=0.5, zorder=2)
+    szyba = Polygon([(X0, diag(X0) + 0.25), (XT, diag(XT) + 0.25), (XT, diag(XT) + 1.35), (X0, diag(X0) + 1.35)],
+                    closed=True, fc=GREEN, ec="none", alpha=0.035, zorder=2)
+    ax.add_patch(szyba)
+    # podesty na dole i na górze
+    ax.plot([X0 - 0.9, X0], [Y0 - DY, Y0 - DY], color=FG, lw=3, alpha=0.6, zorder=3, solid_capstyle="round")
+    ax.plot([XT, XT + 1.1], [YT - DY, YT - DY], color=FG, lw=3, alpha=0.6, zorder=3, solid_capstyle="round")
+    # poręcz z poświatą (warstwy od najszerszej)
+    hx = np.array([X0 - 0.35, XT + 0.35])
+    hy = diag(hx) + 1.45
+    porecz_glow = [ax.plot(hx, hy, color=GREEN, lw=lw_, alpha=0.0, zorder=4, solid_capstyle="round")[0]
+                   for lw_ in (26, 16, 9)]
+    porecz = ax.plot(hx, hy, color=GREEN, lw=4.5, zorder=5, solid_capstyle="round")[0]
+    for xs_ in (X0 + 0.5, (X0 + XT) / 2, XT - 0.5):        # słupki balustrady
+        ax.plot([xs_, xs_], [diag(xs_) + 0.25, diag(xs_) + 1.45], color=DIM, lw=2, alpha=0.6, zorder=3)
+    led = ax.scatter([], [], s=260, color=FG, alpha=0.9, zorder=6, linewidths=0)   # światełka jadące poręczą
+
+    # schodki: sylwetka (jedna łamana) + żółte krawędzie stopni + pionowe podstopnie
+    sylw = Polygon([(0, 0)] * 3, closed=True, fc="#1B2027", ec="none", zorder=3)
+    ax.add_patch(sylw)
+    sylw.set_clip_path(obr)
+    krawedzie = LineCollection([], colors=[YELLOW], linewidths=4, zorder=4, capstyle="butt")
+    podstopnie = LineCollection([], colors=[DIM], linewidths=2, zorder=4)
+    rowki = LineCollection([], colors=["#2A3038"], linewidths=1.2, zorder=4)
+    biezniki = LineCollection([], colors=["#3A424D"], linewidths=2.5, zorder=4)
+    for lc in (biezniki, krawedzie, podstopnie, rowki):
+        lc.set_clip_path(obr)
+        ax.add_collection(lc)
+
+    # --- worek (z prawej, rośnie z każdym banknotem) ---
+    BX, GRUNT = 13.75, 0.85
+    worek = Ellipse((BX, 0), 1.0, 1.0, fc=YELLOW, ec=BG, lw=3, zorder=12)
+    blik = Ellipse((BX, 0), 0.3, 0.5, fc="white", ec="none", alpha=0.18, zorder=13, angle=25)
+    szyja = Polygon([(0, 0)] * 4, closed=True, fc=YELLOW, ec=BG, lw=3, zorder=11)
+    wiazanie, = ax.plot([], [], color=BG, lw=5, solid_capstyle="round", zorder=13)
+    for e in (worek, blik, szyja):
+        ax.add_patch(e)
+    wtxt = sc.tekst(BX, 0, "$", 50, BG, zorder=14)
+    cien = Ellipse((BX, GRUNT), 2.0, 0.28, fc="black", ec="none", alpha=0.5, zorder=10)
+    ax.add_patch(cien)
+
+    # --- monety na stopniach i banknoty ---
+    tt = np.linspace(0, T_KON + 1, 4000)
+    ss = np.array([s_od(t) for t in tt])
+    S_KON = ss[-1]
+    k_min, k_max = -int(S_KON) - 3, int((XT - X0) / DX) + 2
+    X_SZCZYT = XT - DX * 0.55                               # tu moneta schodzi ze schodów
+    stopnie = []
+    widoczne_na_starcie = []
+    for k in range(k_min, k_max + 1):
+        x_start = X0 + k * DX                               # lewa krawędź stopnia przy s = 0
+        # moment pojawienia się monety: stopień wjechał na schody (albo kolejno na starcie)
+        if x_start >= X0:
+            t_moneta = None                                 # ustalone niżej (kolejno od dołu)
+        else:
+            dojazd = X0 + 0.25 * DX - x_start
+            t_moneta = float(np.interp(dojazd / DX, ss, tt)) if dojazd / DX <= S_KON else INF
+        szczyt = (X_SZCZYT - DX / 2 - x_start) / DX
+        t_szczyt = float(np.interp(szczyt, ss, tt)) if szczyt <= S_KON else INF
+        if szczyt <= 0:
+            continue
+        if t_moneta is None:
+            widoczne_na_starcie.append(len(stopnie))
+        kolo = Ellipse((0, 0), 0.56, 0.56, fc=GREEN, ec=BG, lw=2.5, zorder=8, visible=False)
+        ax.add_patch(kolo)
+        txt = sc.tekst(0, 0, "$", 26, BG, zorder=9, alpha=0)
+        bank = FancyBboxPatch((0, 0), 0.95, 0.5, boxstyle="round,pad=0,rounding_size=0.06", fc=GREEN, ec=BG,
+                              lw=2, zorder=15, visible=False)
+        ax.add_patch(bank)
+        btxt = sc.tekst(0, 0, "$", 24, BG, zorder=16, alpha=0)
+        stopnie.append(dict(x0=x_start, t_moneta=t_moneta, t_szczyt=t_szczyt, kolo=kolo, txt=txt, bank=bank,
+                            btxt=btxt))
+    for i, j in enumerate(widoczne_na_starcie):             # monety na starcie: kolejno od dołu, co pół bitu
+        stopnie[j]["t_moneta"] = 0.15 + i * 0.09
+    # lot banknotu trwa jeden bit, więc worek dostaje banknot na bit
+    LOT = P
+    przyloty = sorted(d["t_szczyt"] + LOT for d in stopnie
+                      if d["t_szczyt"] + LOT < T_KON and d["t_moneta"] is not None and d["t_moneta"] < d["t_szczyt"])
+
+    # --- iskry: wybuch na dropie + małe przy każdym banknocie po dropie ---
+    isk = []
+    for _ in range(140):
+        zr_ = rng.choice(["worek", "szczyt", "porecz"])
+        if zr_ == "worek":
+            x_, y_ = BX, GRUNT + 1.4
+        elif zr_ == "szczyt":
+            x_, y_ = XT, YT + 0.4
+        else:
+            xq = rng.uniform(X0, XT)
+            x_, y_ = xq, float(diag(xq)) + 1.45
+        ang = rng.uniform(0, 2 * np.pi)
+        v = rng.uniform(1.5, 6.0)
+        isk.append((T_DROP, x_, y_, v * np.cos(ang), v * np.sin(ang) + 2.0, rng.uniform(0.6, 1.3)))
+    for tp in przyloty:
+        if tp >= T_DROP:
+            for _ in range(7):
+                ang = rng.uniform(0.2 * np.pi, 0.8 * np.pi)
+                v = rng.uniform(1.5, 3.5)
+                isk.append((tp, BX, GRUNT + 1.6, v * np.cos(ang), v * np.sin(ang), rng.uniform(0.35, 0.6)))
+    isk = np.array(isk)
+    iskry = ax.scatter([], [], s=40, color=GREEN, linewidths=0, zorder=20)
+    blysk = Rectangle((-1, -1), W + 2, H + 2, color=mix(FG, GREEN, 0.25), alpha=0, zorder=40, lw=0)
+    ax.add_patch(blysk)
+
+    def puls(t, od=SCHODY_START):
+        """1 tuż po bicie, opada do 0 w ćwierć bitu."""
+        n = np.floor((t + T0 - SCHODY_FAZA) / P)
+        if n < od:
+            return 0.0
+        return float(np.exp(-(t - bit(n)) / (0.16 * P)))
+
+    def update(t):
+        s = s_od(t)
+        cisza = gladko(t, T_CISZA, T_CISZA + 0.15) * (1 - (t >= T_DROP))
+        # kamera: powolny najazd w budowie, uderzenie na dropie, potem lekkie pulsy na „raz” taktu
+        z = 1.0 + 0.045 * lin(t, 0, T_CISZA) - 0.02 * cisza
+        if t >= T_DROP:
+            z = 1.0 + 0.09 * np.exp(-(t - T_DROP) / 0.25) + 0.012 * puls(t) * (
+                (np.floor((t + T0 - SCHODY_FAZA) / P) % 4) == 0)
+        cxk, cyk = W * 0.48, H * 0.52
+        ax.set_xlim(cxk - W / 2 / z, cxk + W / 2 / z)
+        ax.set_ylim(cyk - H / 2 / z, cyk + H / 2 / z)
+        # tło
+        zloto.do(0.35 + 0.65 * lin(t, 0.0, 3.0))
+        zloto.ln.set_alpha(0.16 + 0.18 * np.exp(-max(0.0, t - T_DROP) / 0.6) * (t >= T_DROP))
+        energia = 0.35 + 0.65 * lin(t, 0, T_CISZA)
+        if t >= T_DROP:
+            energia = 1.0 + 0.8 * np.exp(-(t - T_DROP) / 0.4)
+        energia *= 1 - cisza
+        poswiata.set_alpha(min(1.0, 0.5 + 0.5 * energia))
+        # poręcz: poświata pulsuje na bit
+        p_ = puls(t) * (1 - cisza)
+        for g_, a_ in zip(porecz_glow, (0.06, 0.1, 0.18)):
+            g_.set_alpha(a_ * energia * (0.6 + 0.9 * p_))
+        porecz.set_color(mix(GREEN, FG, 0.35 * p_))
+        lx = X0 + np.mod(np.array([0.0, 3.4, 6.8]) + s * DX * 1.0, XT - X0)
+        led.set_offsets(np.column_stack([lx, diag(lx) + 1.45]))
+        led.set_alpha(0.25 + 0.6 * energia / 1.8)
+        # stopnie
+        k0 = int(np.floor((X0 - X0) / DX - s)) - 1
+        pts, kr, pod, row, bz = [], [], [], [], []
+        for k in range(k0, k0 + int((XT - X0) / DX) + 4):
+            x = X0 + (k + s) * DX
+            y = Y0 + (k + s) * DY
+            pts += [(x, y), (x + DX, y)]
+            kr.append([(x + DX - 0.22, y), (x + DX, y)])
+            bz.append([(x, y), (x + DX - 0.22, y)])
+            pod.append([(x + DX, y), (x + DX, y + DY)])
+            row.append([(x + 0.1, y - 0.12), (x + DX - 0.1, y - 0.12)])
+        xb0, xb1 = pts[0][0], pts[-1][0]
+        sylw.set_xy(pts + [(xb1, diag(xb1) - DY - 0.36), (xb0, diag(xb0) - DY - 0.36)])
+        krawedzie.set_segments(kr)
+        biezniki.set_segments(bz)
+        podstopnie.set_segments(pod)
+        rowki.set_segments(row)
+        # schody w tle: wolniej (paralaksa)
+        s2 = 0.6 * s
+        segs2, mon2 = [], []
+        for k in range(-3, int((TLO_XT - TLO_X0) / TLO_DX) + 3):
+            x = TLO_X0 + (k + s2 % 2) * TLO_DX
+            y = TLO_Y0 + (k + s2 % 2) * TLO_DY
+            segs2 += [[(x, y), (x + TLO_DX, y)], [(x + TLO_DX, y), (x + TLO_DX, y + TLO_DY)]]
+            if (k % 2 == 0) and TLO_X0 < x + TLO_DX / 2 < TLO_XT:
+                mon2.append((x + TLO_DX / 2, y + 0.2))
+        tlo_st.set_segments(segs2)
+        tlo_monety.set_offsets(np.array(mon2) if mon2 else np.empty((0, 2)))
+        swiatlo.set_alpha(min(1.0, 0.6 + 0.4 * energia))
+        # monety i banknoty
+        for d in stopnie:
+            x = d["x0"] + s * DX + DX / 2
+            y = Y0 + (d["x0"] - X0) / DX * DY + s * DY
+            na = d["t_moneta"] is not None and t >= d["t_moneta"] and t < d["t_szczyt"]
+            if na and X0 <= x - DX / 2 + 0.05:
+                u = lin(t, d["t_moneta"], d["t_moneta"] + 0.25)
+                sk = 0.2 + 0.8 * u + 0.25 * np.sin(np.pi * u)
+                d["kolo"].set_visible(True)
+                d["kolo"].set_center((x, y + 0.31))
+                d["kolo"].width = d["kolo"].height = 0.56 * sk
+                d["txt"].set_position((x, y + 0.29))
+                d["txt"].set_fontsize(26 * sk)
+                d["txt"].set_alpha(min(1.0, u * 3))
+            else:
+                d["kolo"].set_visible(False)
+                d["txt"].set_alpha(0)
+            u = lin(t, d["t_szczyt"], d["t_szczyt"] + LOT)
+            if 0 < u < 1 and d["t_moneta"] is not None and d["t_moneta"] < d["t_szczyt"]:
+                xa, ya = X_SZCZYT, YT + 0.31
+                xb, yb = BX, GRUNT + 1.75 * min(skala_worka(t), 2.3)
+                xc = xa + (xb - xa) * u
+                yc = ya + (yb - ya) * u + 2.2 * np.sin(np.pi * u)
+                sk = 0.6 + 0.4 * np.sin(np.pi * min(1.0, u * 1.4))
+                d["bank"].set_visible(True)
+                d["bank"].set_bounds(xc - 0.475 * sk, yc - 0.25 * sk, 0.95 * sk, 0.5 * sk)
+                d["bank"].set_transform(Affine2D().rotate_deg_around(xc, yc, -400 * u) + ax.transData)
+                d["btxt"].set_position((xc, yc - 0.02))
+                d["btxt"].set_rotation(-400 * u)
+                d["btxt"].set_fontsize(24 * sk)
+                d["btxt"].set_alpha(1)
+            else:
+                d["bank"].set_visible(False)
+                d["btxt"].set_alpha(0)
+        ustaw_worek(t)
+        # iskry
+        dt_ = t - isk[:, 0]
+        m_ = (dt_ >= 0) & (dt_ < isk[:, 5])
+        if m_.any():
+            q = isk[m_]
+            dq = dt_[m_]
+            px_ = q[:, 1] + q[:, 3] * dq
+            py_ = q[:, 2] + q[:, 4] * dq - 4.5 * dq ** 2
+            iskry.set_offsets(np.column_stack([px_, py_]))
+            al = 1 - dq / q[:, 5]
+            cols = np.tile(to_rgba(GREEN), (len(q), 1))
+            cols[:, 3] = al
+            iskry.set_facecolors(cols)
+            iskry.set_sizes(18 + 50 * al)
+        else:
+            iskry.set_offsets(np.empty((0, 2)))
+        blysk.set_alpha(0.42 * np.exp(-(t - T_DROP) / 0.08) if t >= T_DROP else 0.0)
+
+    def skala_worka(t):
+        s_ = 1.0
+        for tp in przyloty:
+            u = lin(t, tp, tp + 0.3)
+            if u > 0:
+                s_ += (0.03 if tp < T_DROP else 0.05) * (u + 0.5 * np.sin(np.pi * u))
+        return min(s_, 2.0)
+
+    def ustaw_worek(t):
+        s_ = skala_worka(t) * (1 + 0.04 * puls(t, SCHODY_DROP))
+        a = gladko(t, 0.0, 0.3)
+        h = 1.35 * s_
+        worek.set_center((BX, GRUNT + h / 2))
+        worek.width, worek.height = 1.5 * s_, h
+        blik.set_center((BX - 0.38 * s_, GRUNT + h * 0.62))
+        blik.width, blik.height = 0.28 * s_, 0.5 * s_
+        top = GRUNT + h * 0.96
+        szyja.set_xy([(BX - 0.2 * s_, top - 0.25 * s_), (BX + 0.2 * s_, top - 0.25 * s_),
+                      (BX + 0.42 * s_, top + 0.48 * s_), (BX - 0.42 * s_, top + 0.48 * s_)])
+        wiazanie.set_data([BX - 0.24 * s_, BX + 0.24 * s_], [top + 0.06 * s_] * 2)
+        wtxt.set_position((BX, GRUNT + h * 0.46))
+        wtxt.set_fontsize(50 * s_)
+        cien.width = 2.0 * s_
+        for e in (worek, szyja, cien):
+            e.set_alpha(a if e is not cien else 0.5 * a)
+        blik.set_alpha(0.18 * a)
+        wiazanie.set_alpha(a)
+        wtxt.set_alpha(a)
+
+    return sc, update, T_KON
+
+
 RADY_V2 = [   # kolejność i treść jak w skrypcie 16.12
     ("ZANIM ZAGRASZ SHORT, SPRAWDŹ SCHODY",
      "Na rosnącym rynku short jedzie pod prąd ruchomych schodów."),
@@ -3810,6 +4171,9 @@ SCENY = [
     Anim("3_04d_gdzie_zloto", a_gdzie_zloto, "3. „Na koniec sprawdzimy, gdzie wypada prawdziwe złoto. Jeśli mieści się "
          "w zakresie… Jeśli jest powyżej…”: złota kreska z „?” wjeżdża w pas (schody), potem nad pas (ptaszek)",
          "summary.csv (5 rynków)"),
+    Anim("2_05a_schody_dolary_bit", a_schody_bit, "2. „Wyobraź sobie, że każdy moment wejścia jest potencjalnym "
+         "schodkiem…”: ruchome schody z dolarami pod podkład „drugi drop” (115 BPM). Początek klipu = 0:06,36 "
+         "utworu, drop w 10,43 s klipu (0:16,79 utworu)"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

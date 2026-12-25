@@ -1919,8 +1919,11 @@ def _monety_z(r: np.ndarray, seed: int) -> np.ndarray:
     return np.r_[0, np.cumsum(mu + eps * (r - mu))]
 
 
-def a_us500_monety(D):
-    """Złoto (XAUUSD, okres badania) z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
+def a_us500_monety(D, koniec=False):
+    """koniec=True (3_06a): start z ostatniej klatki 3_06, potem 1000 wykresów, złoto i ich średnia gasną
+    (trend znika), a schody zostają i się rozjaśniają.
+
+    Złoto (XAUUSD, okres badania) z nałożonymi schodami (średni wzrost), potem kolejne wykresy z monety:
     inne dzień po dniu, ale na tych samych schodach. Na koniec 1000 wykresów z monety (rysowane z licznikiem,
     jak w narracji) i ich średnia. Pod osią klamra „N LAT” od pierwszego do ostatniego roku.
     Nazwa pliku zostaje 3_06_us500_monety (jest na timeline w DaVinci), choć od 23.12 to złoto jak w narracji."""
@@ -2037,7 +2040,31 @@ def a_us500_monety(D):
         for e in etyk:
             e.set_alpha(e.get_alpha() * (1 - f))
 
-    return sc, update, T_FAN + T_SYP + 4.5
+    T_KON = T_FAN + T_SYP + 4.5
+    if not koniec:
+        return sc, update, T_KON
+
+    st_glow = [ax.plot(sx, sy, color=YELLOW, lw=lw_, alpha=0, zorder=2, solid_joinstyle="miter")[0]
+               for lw_ in (22, 12)]
+
+    def update_koniec(t):
+        update(T_KON)
+        f = gladko(t, 0.6, 2.4)                      # wykresy z monety i złoto gasną
+        g = gladko(t, 1.6, 3.0)                      # średnia (trend) gaśnie za nimi
+        fan.set_alpha(fan.get_alpha() * (1 - f))
+        glowna.ln.set_alpha(glowna.ln.get_alpha() * (1 - f))
+        licznik.set_alpha(1 - f)
+        sr.ln.set_alpha(1 - g)
+        srtxt.set_alpha(1 - g)
+        h = gladko(t, 2.4, 3.4)                      # schody zostają i się rozjaśniają
+        stopnie.set_alpha(0.9 + 0.1 * h)
+        stopnie.set_linewidth(4 + 2.5 * h)
+        for e, a_ in zip(st_glow, (0.06, 0.12)):
+            e.set_alpha(a_ * h)
+        stxt.set_fontsize(24 + 10 * h)
+        stxt.set_position((fx(N - 1), fy(dryf[-1]) - 0.45 - 0.2 * h))
+
+    return sc, update_koniec, 5.0
 
 
 # ============================================================
@@ -4184,6 +4211,8 @@ SCENY = [
          "świecę, reszka ją odwraca (ilustracja)"),
     Anim("3_06_us500_monety", a_us500_monety, "3. „Bierzemy więc ponad 20 lat złota i robimy z nich 1000 wykresów…”: złoto na schodach, potem "
          "moneta 1, 2, 3, potem 1000 wykresów z monety z licznikiem i ich średnia, klamra „N LAT” pod osią", "zamknięcia XAUUSD za okres badania (summary.csv, 5 rynków)"),
+    Anim("3_06a_zostaja_schody", lambda D: a_us500_monety(D, koniec=True), "3. Zaraz po 3_06: 1000 wykresów z "
+         "monety, złoto i ich średnia gasną (trend znika), zostają same schody", "jak 3_06"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

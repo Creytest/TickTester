@@ -3569,8 +3569,12 @@ SCHODY_BPM, SCHODY_FAZA = 115.02, 0.0953
 SCHODY_START, SCHODY_DROP, SCHODY_KONIEC = 12, 32, 44     # numery bitów w utworze
 
 
-def a_schody_bit(D):
-    """„Wyobraź sobie, że każdy moment wejścia jest potencjalnym schodkiem…”: ruchome schody z dolarami pod
+def a_schody_bit(D, kulka=False):
+    """kulka=True (2_06b): te same schody i muzyka, ale zamiast dolarów czerwona kulka (short), która co dwa bity
+    stacza się o stopień w dół. Przed dropem schody jadą tak samo wolno, więc kulka stoi w miejscu; od dropu
+    schody przyspieszają i wywożą ją w górę, choć nadal turla się w dół. Za kulką ślad jej drogi.
+
+    „Wyobraź sobie, że każdy moment wejścia jest potencjalnym schodkiem…”: ruchome schody z dolarami pod
     podkład. Schodki przeskakują na bit (przed dropem co pół schodka, w ostatnim takcie co schodek, na bicie
     ciszy stoją), na dropie błysk, uderzenie kamery i iskry, potem co bit dolar z góry schodów leci banknotem
     do worka. W tle blade złoto, które rośnie. Bez napisów."""
@@ -3640,7 +3644,7 @@ def a_schody_bit(D):
     ax.add_collection(tlo_st)
     tlo_hx = np.array([TLO_X0, TLO_XT])
     ax.plot(tlo_hx, TLO_Y0 + (tlo_hx - TLO_X0) * 0.56 + 0.95, color=GREEN, lw=2.5, alpha=0.16, zorder=1)
-    tlo_monety = ax.scatter([], [], s=130, color=GREEN, alpha=0.22, linewidths=0, zorder=1)
+    tlo_monety = ax.scatter([], [], s=130, color=RED if kulka else GREEN, alpha=0.22, linewidths=0, zorder=1)
     # podłoga pod workiem i snop światła z góry
     ax.plot([11.3, W + 0.5], [0.85, 0.85], color=DIM, lw=2, alpha=0.7, zorder=2)
     snop = np.zeros((200, 120, 4))
@@ -3730,7 +3734,7 @@ def a_schody_bit(D):
             t_moneta = float(np.interp(dojazd / DX, ss, tt)) if dojazd / DX <= S_KON else INF
         szczyt = (X_SZCZYT - DX / 2 - x_start) / DX
         t_szczyt = float(np.interp(szczyt, ss, tt)) if szczyt <= S_KON else INF
-        if szczyt <= 0:
+        if szczyt <= 0 or kulka:
             continue
         if t_moneta is None:
             widoczne_na_starcie.append(len(stopnie))
@@ -3750,12 +3754,57 @@ def a_schody_bit(D):
     przyloty = sorted(d["t_szczyt"] + LOT for d in stopnie
                       if d["t_szczyt"] + LOT < T_KON and d["t_moneta"] is not None and d["t_moneta"] < d["t_szczyt"])
 
+    # --- kulka (short): co dwa bity stacza się o stopień, schody i tak wiozą ją w górę ---
+    RK = 0.3
+    skoki = [bit(n) for n in range(SCHODY_START + 1, SCHODY_KONIEC, 2)]   # na bicie ciszy też (31)
+    SKOK = 0.6 * P
+    K_START = 2.0                                          # stopień kulki na starcie (liczony od dołu)
+
+    def kulka_poz(t):
+        """(x, y, obrót w stopniach) środka kulki w chwili t."""
+        s = s_od(t)
+        zjazd, faza = 0.0, None
+        for tk in skoki:
+            if t >= tk + SKOK:
+                zjazd += 1
+            elif t >= tk:
+                faza = (t - tk) / SKOK
+        k = K_START - zjazd
+        x = X0 + (k + s) * DX + DX * 0.45
+        y = Y0 + (k + s) * DY + RK
+        if faza is not None:                                # toczy się w lewo do krawędzi, potem spada stopień
+            x -= DX * faza
+            spad = np.clip((faza - 0.35) / 0.65, 0, 1)
+            y -= DY * spad ** 2 - 0.08 * np.sin(np.pi * np.clip((faza - 0.85) / 0.15, 0, 1))
+            zjazd += faza
+        return x, y, 360 * zjazd * DX / (2 * np.pi * RK)
+
+    if kulka:
+        k_glow = [Ellipse((0, 0), RK * 2 * f, RK * 2 * f, fc=RED, ec="none", alpha=a, zorder=9)
+                  for f, a in ((3.2, 0.06), (2.2, 0.12))]
+        k_kolo = Ellipse((0, 0), 2 * RK, 2 * RK, fc=RED, ec=BG, lw=2.5, zorder=10)
+        k_blik = Ellipse((0, 0), 0.5 * RK, 0.32 * RK, fc="white", ec="none", alpha=0.45, zorder=12, angle=30)
+        for e in k_glow + [k_kolo, k_blik]:
+            ax.add_patch(e)
+        k_pasek, = ax.plot([], [], color=BG, lw=3, alpha=0.55, zorder=11, solid_capstyle="round")
+        k_cien = Ellipse((0, 0), 2.0 * RK, 0.22 * RK, fc="black", ec="none", alpha=0.45, zorder=7)
+        ax.add_patch(k_cien)
+        k_slad = LineCollection([], linewidths=4, zorder=6, capstyle="round")
+        ax.add_collection(k_slad)
+        tt_k = np.linspace(0, T_KON, 1200)
+        slad_xy = np.array([kulka_poz(t_)[:2] for t_ in tt_k])
+        for e in (worek, blik, szyja, cien):
+            e.set_visible(False)
+        wiazanie.set_visible(False)
+        wtxt.set_visible(False)
+        swiatlo.set_visible(False)
+
     # --- iskry: wybuch na dropie + małe przy każdym banknocie po dropie ---
     isk = []
     for _ in range(140):
         zr_ = rng.choice(["worek", "szczyt", "porecz"])
         if zr_ == "worek":
-            x_, y_ = BX, GRUNT + 1.4
+            x_, y_ = kulka_poz(T_DROP)[:2] if kulka else (BX, GRUNT + 1.4)
         elif zr_ == "szczyt":
             x_, y_ = XT, YT + 0.4
         else:
@@ -3790,7 +3839,7 @@ def a_schody_bit(D):
         if t >= T_DROP:
             z = 1.0 + 0.09 * np.exp(-(t - T_DROP) / 0.25) + 0.012 * puls(t) * (
                 (np.floor((t + T0 - SCHODY_FAZA) / P) % 4) == 0)
-        cxk, cyk = W * 0.48, H * 0.52
+        cxk, cyk = W * (0.43 if kulka else 0.48), H * 0.52
         ax.set_xlim(cxk - W / 2 / z, cxk + W / 2 / z)
         ax.set_ylim(cyk - H / 2 / z, cyk + H / 2 / z)
         # tło
@@ -3837,6 +3886,35 @@ def a_schody_bit(D):
                 mon2.append((x + TLO_DX / 2, y + 0.2))
         tlo_st.set_segments(segs2)
         tlo_monety.set_offsets(np.array(mon2) if mon2 else np.empty((0, 2)))
+        if kulka:
+            kx, ky, obr_ = kulka_poz(t)
+            pojaw = gladko(t, 0.1, 0.45)
+            rr_ = RK * (0.3 + 0.7 * pojaw)
+            k_kolo.set_center((kx, ky))
+            k_kolo.width = k_kolo.height = 2 * rr_
+            for e, f in zip(k_glow, (3.2, 2.2)):
+                e.set_center((kx, ky))
+                e.width = e.height = 2 * rr_ * f * (1 + 0.25 * puls(t) * (1 - cisza))
+                e.set_alpha((0.06 if f > 3 else 0.12) * (0.7 + 0.6 * energia / 1.8) * pojaw)
+            k_blik.set_center((kx - 0.35 * rr_, ky + 0.38 * rr_))
+            k_blik.width, k_blik.height = 0.5 * rr_, 0.32 * rr_
+            a_ = np.deg2rad(obr_)                           # pasek pokazuje obrót (w lewo = przeciwnie do zegara)
+            k_pasek.set_data([kx - 0.75 * rr_ * np.cos(a_), kx + 0.75 * rr_ * np.cos(a_)],
+                             [ky - 0.75 * rr_ * np.sin(a_), ky + 0.75 * rr_ * np.sin(a_)])
+            k_cien.set_center((kx, ky - rr_ + 0.02))
+            for e in (k_kolo, k_blik, k_pasek, k_cien):
+                e.set_alpha({k_blik: 0.45, k_pasek: 0.55, k_cien: 0.45}.get(e, 1.0) * pojaw)
+            i_ = np.searchsorted(tt_k, t)
+            if i_ > 2:
+                pts_ = slad_xy[max(0, i_ - 600):i_]
+                seg_ = np.stack([pts_[:-1], pts_[1:]], axis=1)
+                al_ = np.linspace(0, 0.6, len(seg_)) ** 1.5
+                cols_ = np.tile(to_rgba(RED), (len(seg_), 1))
+                cols_[:, 3] = al_
+                k_slad.set_segments(seg_)
+                k_slad.set_colors(cols_)
+            else:
+                k_slad.set_segments([])
         swiatlo.set_alpha(min(1.0, 0.6 + 0.4 * energia))
         # monety i banknoty
         for d in stopnie:
@@ -3872,7 +3950,8 @@ def a_schody_bit(D):
             else:
                 d["bank"].set_visible(False)
                 d["btxt"].set_alpha(0)
-        ustaw_worek(t)
+        if not kulka:
+            ustaw_worek(t)
         # iskry
         dt_ = t - isk[:, 0]
         m_ = (dt_ >= 0) & (dt_ < isk[:, 5])
@@ -4174,6 +4253,9 @@ SCENY = [
     Anim("2_05a_schody_dolary_bit", a_schody_bit, "2. „Wyobraź sobie, że każdy moment wejścia jest potencjalnym "
          "schodkiem…”: ruchome schody z dolarami pod podkład „drugi drop” (115 BPM). Początek klipu = 0:06,36 "
          "utworu, drop w 10,43 s klipu (0:16,79 utworu)"),
+    Anim("2_06b_kulka_pod_prad", lambda D: a_schody_bit(D, kulka=True), "2. „Short zarabia, kiedy cena spada, czyli "
+         "idzie pod prąd ruchomych schodów”: te same schody i muzyka co 2_05a, zamiast dolarów czerwona kulka, która "
+         "stacza się w dół, a schody i tak wiozą ją w górę. Początek klipu = 0:06,36 utworu, drop w 10,43 s klipu"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

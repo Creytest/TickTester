@@ -3596,8 +3596,9 @@ SCHODY_BPM, SCHODY_FAZA = 115.02, 0.0953
 SCHODY_START, SCHODY_DROP, SCHODY_KONIEC = 12, 32, 44     # numery bitów w utworze
 
 
-def a_schody_bit(D, kulka=False):
-    """kulka=True (2_06b): te same schody i muzyka, ale zamiast dolarów czerwona kulka (short), która co dwa bity
+def a_schody_bit(D, kulka=False, efekty=True):
+    """efekty=False (2_05b, 2_06c): bez błysku i iskier na dropie i przy banknotach, reszta bez zmian.
+    kulka=True (2_06b): te same schody i muzyka, ale zamiast dolarów czerwona kulka (short), która co dwa bity
     stacza się o stopień w dół. Przed dropem schody jadą tak samo wolno, więc kulka stoi w miejscu; od dropu
     schody przyspieszają i wywożą ją w górę, choć nadal turla się w dół. Za kulką ślad jej drogi.
 
@@ -3981,7 +3982,7 @@ def a_schody_bit(D, kulka=False):
             ustaw_worek(t)
         # iskry
         dt_ = t - isk[:, 0]
-        m_ = (dt_ >= 0) & (dt_ < isk[:, 5])
+        m_ = (dt_ >= 0) & (dt_ < isk[:, 5]) & efekty
         if m_.any():
             q = isk[m_]
             dq = dt_[m_]
@@ -3995,7 +3996,7 @@ def a_schody_bit(D, kulka=False):
             iskry.set_sizes(18 + 50 * al)
         else:
             iskry.set_offsets(np.empty((0, 2)))
-        blysk.set_alpha(0.42 * np.exp(-(t - T_DROP) / 0.08) if t >= T_DROP else 0.0)
+        blysk.set_alpha(0.42 * np.exp(-(t - T_DROP) / 0.08) if t >= T_DROP and efekty else 0.0)
 
     def skala_worka(t):
         s_ = 1.0
@@ -4285,6 +4286,10 @@ SCENY = [
     Anim("2_06b_kulka_pod_prad", lambda D: a_schody_bit(D, kulka=True), "2. „Short zarabia, kiedy cena spada, czyli "
          "idzie pod prąd ruchomych schodów”: te same schody i muzyka co 2_05a, zamiast dolarów czerwona kulka, która "
          "stacza się w dół, a schody i tak wiozą ją w górę. Początek klipu = 0:06,36 utworu, drop w 10,43 s klipu"),
+    Anim("2_05b_schody_dolary_bit_bez_blyskow", lambda D: a_schody_bit(D, efekty=False), "2. Jak 2_05a, ale bez "
+         "błysku i iskier. Początek klipu = 0:06,36 utworu"),
+    Anim("2_06c_kulka_pod_prad_bez_blyskow", lambda D: a_schody_bit(D, kulka=True, efekty=False), "2. Jak 2_06b, "
+         "ale bez błysku i iskier. Początek klipu = 0:06,36 utworu"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

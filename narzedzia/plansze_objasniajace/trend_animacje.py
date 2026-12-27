@@ -590,6 +590,35 @@ class Dane:
             return okres, bars.iloc[i:i + mw.N_DNI + 1]
         return self._raz("okres", sztuczne if self.sztuczne else wczytaj)
 
+    def nikkei(self) -> pd.Series:
+        """Zamknięcia dzienne Nikkei 225 od 1965 (Yahoo ^N225 jako „N225” w swiece_dzienne.py: osobny plik,
+        bo badanie --szeroki ma Nikkei dopiero od 1990, czyli już po szczycie)."""
+        def wczytaj():
+            if self.sztuczne:
+                wezly = [("1965-01-05", 1200), ("1973-01-24", 5300), ("1974-10-09", 3400), ("1984-01-04", 9900),
+                         ("1989-12-29", 38900), ("1992-08-18", 14300), ("1996-06-26", 22600), ("1998-10-09", 13000),
+                         ("2000-04-12", 20800), ("2003-04-28", 7600), ("2007-07-09", 18200), ("2009-03-10", 7050),
+                         ("2013-05-22", 15600), ("2015-06-24", 20900), ("2018-10-02", 24300), ("2020-03-19", 16500),
+                         ("2021-02-16", 30500), ("2024-02-22", 39100), ("2024-07-11", 42200), ("2025-12-30", 50000)]
+                idx = pd.bdate_range(wezly[0][0], wezly[-1][0])
+                d = pd.DatetimeIndex([pd.Timestamp(w) for w, _ in wezly])
+                baza = np.interp(idx.asi8, d.asi8, np.log([v for _, v in wezly]))
+                rng = np.random.default_rng(225)
+                szum = np.cumsum(rng.normal(0, 0.011, len(idx)))
+                k = np.searchsorted(d.asi8, idx.asi8, side="right") - 1
+                k = np.clip(k, 0, len(d) - 2)
+                ia = np.searchsorted(idx.asi8, d.asi8[k])
+                ib = np.searchsorted(idx.asi8, d.asi8[k + 1])
+                u = (np.arange(len(idx)) - ia) / np.maximum(1, ib - ia)
+                most = szum - (szum[ia] + (szum[np.minimum(ib, len(idx) - 1)] - szum[ia]) * u)   # most: trafia w węzły
+                return pd.Series(np.exp(baza + 0.6 * most), index=idx)
+            from narzedzia.swiece_dzienne import wczytaj as swiece
+            try:
+                return swiece("N225", do=ets.END)["close"]
+            except Exception as error:
+                raise Brak(f"brak świec Nikkei 225 (N225 = yahoo ^N225 od 1965): {type(error).__name__}: {error}")
+        return self._raz("nikkei", wczytaj)
+
     def spx(self) -> pd.Series:
         """Zamknięcia dzienne S&P 500 (^GSPC) za okres badania (2003–2025)."""
         def wczytaj():
@@ -4167,6 +4196,320 @@ def rozpiska_przewijanie(D):
 
 
 # ============================================================
+# 5. RADY: WNIOSKI ZE SCHODÓW (27.12)
+# ============================================================
+
+class Schodki:
+    """Proste ruchome schody (profil z boku) jadące w górę w prawo: stopień szerokości dx przesuwa się
+    po przekątnej o off. Kulka stoi na stopniu k (licząc od dołu, względem schodów, może być ułamkiem
+    w trakcie staczania)."""
+
+    def __init__(self, sc: Scena, x0, y0, x1, tg=0.56, dx=0.62, zorder=3):
+        self.ax, self.x0, self.y0, self.x1, self.tg, self.dx = sc.ax, x0, y0, x1, tg, dx
+        self.y1 = y0 + (x1 - x0) * tg
+        ax = self.ax
+        self.obr = Polygon([(x0, y0 - 1.2), (x1, self.y1 - 1.2), (x1, self.y1 + 2.0), (x0, y0 + 2.0)],
+                           closed=True, fc="none", ec="none")
+        ax.add_patch(self.obr)
+        bok = Polygon([(x0 - 0.5, y0 - 0.15), (x1, self.y1 - 0.15), (x1 + 0.6, self.y1 - 0.15),
+                       (x1 + 0.6, self.y1 - 0.85), (x1, self.y1 - 0.85), (x0, y0 - 0.85), (x0 - 0.5, y0 - 0.85)],
+                      closed=True, fc="#13171D", ec=DIM, lw=2, zorder=zorder - 1)
+        ax.add_patch(bok)
+        ax.plot([x0 - 0.8, x0], [y0, y0], color=FG, lw=3, alpha=0.5, zorder=zorder, solid_capstyle="round")
+        ax.plot([x1, x1 + 0.9], [self.y1, self.y1], color=FG, lw=3, alpha=0.5, zorder=zorder, solid_capstyle="round")
+        hx = np.array([x0 - 0.3, x1 + 0.3])
+        self.porecz, = ax.plot(hx, self.diag(hx) + 0.8, color=YELLOW, lw=4, alpha=0.4, zorder=zorder,
+                               solid_capstyle="round")
+        self.sylw = Polygon([(0, 0)] * 3, closed=True, fc="#1B2027", ec="none", zorder=zorder)
+        ax.add_patch(self.sylw)
+        self.sylw.set_clip_path(self.obr)
+        self.krawedzie = LineCollection([], colors=[YELLOW], linewidths=3.5, zorder=zorder + 1)
+        self.krawedzie.set_clip_path(self.obr)
+        ax.add_collection(self.krawedzie)
+        self.ustaw(0.0)
+
+    def diag(self, x):
+        return self.y0 + (np.asarray(x) - self.x0) * self.tg
+
+    def ustaw(self, off: float, alpha: float = 1.0) -> None:
+        dx, dy = self.dx, self.dx * self.tg
+        o = off % dx
+        pts, krawedzie = [], []
+        for k in range(-2, int((self.x1 - self.x0) / dx) + 3):
+            xl = self.x0 + o + k * dx
+            pts += [(xl, self.diag(xl)), (xl, self.diag(xl) + dy)]
+            krawedzie.append([(xl, self.diag(xl) + dy), (xl + dx, self.diag(xl) + dy)])
+        pts += [(self.x1 + dx, self.diag(self.x1) - 1.2), (self.x0 - dx, self.y0 - 1.2)]
+        self.sylw.set_xy(pts)
+        self.krawedzie.set_segments(krawedzie)
+        for e in (self.sylw, self.krawedzie, self.porecz):
+            e.set_alpha(alpha * (0.4 if e is self.porecz else 1.0))
+
+    def kulka(self, off: float, k: float, r: float) -> tuple[float, float]:
+        """Środek kulki na stopniu k (k całkowite = stoi; ułamek = w trakcie skoku w dół, z łukiem)."""
+        dx, dy = self.dx, self.dx * self.tg
+        k0 = np.floor(k)
+        u = k - k0
+        x = self.x0 + off + (k + 0.5) * dx
+        ya = self.diag(self.x0 + off + k0 * dx) + dy
+        yb = self.diag(self.x0 + off + (k0 + 1) * dx) + dy
+        return x, ya + (yb - ya) * u + r + 0.9 * dy * 4 * u * (1 - u) * (u > 0)
+
+
+def a_schody_long_short(D):
+    """„Na rynku, który latami rósł, short tylko dlatego, że trend jest spadkowy, to gra pod prąd. A long
+    z trendem to głównie zarabianie na tym, że rynek i tak rósł.” Ilustracja: dwoje ruchomych schodów.
+    Z lewej SHORT: kulka co chwilę stacza się o stopień, a schody i tak wywożą ją ponad wejście (strata).
+    Z prawej LONG: kulka stoi i jedzie w górę; napis TREND gaśnie i zostaje przekreślony, pojawia się
+    SCHODY (zysk zrobiły schody, nie sygnał)."""
+    sc = Scena()
+    ax = sc.ax
+    R = 0.24
+    V = 1.1                                         # ile stopni na sekundę jadą schody
+    L = Schodki(sc, 0.9, 1.6, 6.9)
+    P = Schodki(sc, 9.0, 1.6, 15.0)
+    TL0, TL1, TP0, TP1, T_KON = 0.6, 6.0, 6.3, 11.6, 12.5
+    K_L, K_P = 3.0, 0.0                             # stopień startowy kulek
+    STOCZ = 1.5                                     # co ile sekund short stacza się o stopień (wolniej niż schody)
+    sc.tekst((L.x0 + L.x1) / 2, 8.15, "SHORT", 64, RED)
+    sc.tekst((P.x0 + P.x1) / 2, 8.15, "LONG", 64, GREEN)
+    tr_trend = sc.tekst((P.x0 + P.x1) / 2 - 1.15, 7.3, "TREND", 34, FG, alpha=0)
+    tr_schody = sc.tekst((P.x0 + P.x1) / 2 + 1.25, 7.3, "SCHODY", 34, YELLOW, alpha=0)
+    kreska, = ax.plot([], [], color=RED, lw=6, solid_capstyle="round", zorder=9)
+    with jezyk.surowo():
+        w_trend = sc.szer(jezyk.tr("TREND"), 34)
+
+    def off_L(t):
+        return V * L.dx * (min(t, TL1) - TL0) if t > TL0 else 0.0
+
+    def off_P(t):
+        return V * P.dx * (min(t, TP1) - TP0) if t > TP0 else 0.0
+
+    def k_short(t):
+        dt = min(t, TL1) - TL0 - 0.4
+        if dt <= 0:
+            return K_L
+        n = np.floor(dt / STOCZ)
+        u = (dt - n * STOCZ) / (0.45 * STOCZ)       # skok o stopień w dół trwa 45% okresu, potem kulka stoi
+        return K_L - n - 1 if u >= 1 else K_L - n - u
+
+    xL0, yL0 = L.kulka(0.0, K_L, R)
+    xP0, yP0 = P.kulka(0.0, K_P, R)
+    for s_, x0_, y0_ in ((L, xL0, yL0), (P, xP0, yP0)):
+        ax.plot([s_.x0 - 0.8, s_.x1 + 0.9], [y0_, y0_], color=GREY, lw=2, ls=(0, (6, 5)), alpha=0.8, zorder=2)
+        sc.tekst(s_.x0 - 0.8, y0_ + 0.28, "WEJŚCIE", 18, GREY, "Inter", "semibold", ha="left")
+    slad_L, = ax.plot([], [], color=RED, lw=3, alpha=0.7, zorder=6)
+    slad_P, = ax.plot([], [], color=GREEN, lw=3, alpha=0.7, zorder=6)
+    kul_L = Ellipse((xL0, yL0), 2 * R, 2 * R, fc=RED, ec=BG, lw=2.5, zorder=8)
+    kul_P = Ellipse((xP0, yP0), 2 * R, 2 * R, fc=GREEN, ec=BG, lw=2.5, zorder=8, alpha=0)
+    for e in (kul_L, kul_P):
+        ax.add_patch(e)
+    wyn_L = sc.tekst(0, 0, "STRATA", 30, RED, alpha=0, zorder=9)
+    wyn_P = sc.tekst(0, 0, "ZYSK", 30, GREEN, alpha=0, zorder=9)
+    tt = np.arange(0, T_KON + 1 / FPS, 1 / FPS)
+    tor_L = np.array([L.kulka(off_L(t), k_short(t), R) for t in tt])
+    tor_P = np.array([P.kulka(off_P(t), K_P, R) for t in tt])
+
+    def update(t):
+        i = min(len(tt) - 1, int(round(t * FPS)))
+        przyg = 1 - 0.45 * gladko(t, TP0 - 0.3, TP0 + 0.3)     # lewa strona przygasa, gdy rusza prawa
+        L.ustaw(off_L(t), przyg)
+        P.ustaw(off_P(t), 0.45 + 0.55 * gladko(t, TP0 - 0.6, TP0))
+        kul_L.center = tuple(tor_L[i])
+        kul_L.set_alpha(przyg)
+        slad_L.set_data(tor_L[:i + 1, 0], tor_L[:i + 1, 1] - R)
+        slad_L.set_alpha(0.7 * przyg)
+        kul_P.center = tuple(tor_P[i])
+        kul_P.set_alpha(gladko(t, TP0 - 0.6, TP0))
+        j = int(round(TP0 * FPS))
+        slad_P.set_data(tor_P[j:i + 1, 0], tor_P[j:i + 1, 1] - R)
+        a = gladko(t, TL1 - 0.4, TL1)
+        wyn_L.set_position((tor_L[i, 0] + 0.15, tor_L[i, 1] + 0.75))
+        wyn_L.set_alpha(a * przyg)
+        tr_trend.set_alpha(gladko(t, TP0, TP0 + 0.4) * (1 - 0.55 * gladko(t, TP0 + 2.4, TP0 + 3.0)))
+        u = gladko(t, TP0 + 2.4, TP0 + 2.8)
+        xa = (P.x0 + P.x1) / 2 - 1.15 - w_trend / 2 - 0.1
+        kreska.set_data(([xa, xa + (w_trend + 0.2) * u], [7.3, 7.3]) if u > 0 else ([], []))
+        tr_schody.set_alpha(gladko(t, TP0 + 3.0, TP0 + 3.5))
+        P.porecz.set_alpha(0.4 + 0.6 * gladko(t, TP0 + 3.0, TP0 + 3.5) * (1 - gladko(t, TP0 + 3.5, TP0 + 4.5)))
+        wyn_P.set_position((tor_P[i, 0] - 0.2, tor_P[i, 1] + 0.75))
+        wyn_P.set_alpha(gladko(t, TP1 - 0.4, TP1))
+
+    return sc, update, T_KON
+
+
+def _sila_schodow(close: pd.Series) -> float:
+    """Jak w analizy/schody_shorty.py: średni dzienny zwrot (log) podzielony przez błąd średniej."""
+    r = np.diff(np.log(close.to_numpy(dtype=float)))
+    return float(r.mean() / (r.std(ddof=1) / np.sqrt(len(r))))
+
+
+def _tys(v: float) -> str:
+    return f"{int(round(v)):,}".replace(",", " ")
+
+
+def a_nikkei(D):
+    """„Siła schodów opisuje przeszłość… Nikkei po 1989 roku spadał i stał w miejscu przez dekady, choć
+    wcześniej rósł bardzo mocno.” Nikkei 225 od 1965 (skala logarytmiczna): do 1989 cena jedzie po
+    żółtych schodach (siła schodów z tych lat), potem schody biegną dalej przerywaną linią, a cena spada
+    i dopiero po N latach wraca na szczyt z 1989 (klamra). Na końcu siła schodów z lat po szczycie."""
+    s = D.nikkei()
+    szczyt_dzien = s.loc[:"1990-01-31"].idxmax()
+    szczyt = float(s.loc[szczyt_dzien])
+    po = s.loc[szczyt_dzien:]
+    nad = po[po > szczyt]
+    powrot = nad.index[0] if len(nad) else None
+    przed, potem = s.loc[:szczyt_dzien], s.loc[szczyt_dzien:]
+    t_przed, t_potem = _sila_schodow(przed), _sila_schodow(potem)
+    print(f"  Nikkei: szczyt {szczyt_dzien:%Y-%m-%d} {szczyt:.0f}, powrót {powrot:%Y-%m-%d}" if powrot is not None
+          else f"  Nikkei: szczyt {szczyt_dzien:%Y-%m-%d}, bez powrotu w danych")
+    print(f"  siła schodów {przed.index[0].year}–{szczyt_dzien.year}: {t_przed:+.1f}, "
+          f"{szczyt_dzien.year}–{s.index[-1].year}: {t_potem:+.1f}")
+    sc = Scena(dane=True)
+    ax = sc.ax
+    X0, X1, Y0, Y1 = 1.55, 15.3, 1.2, 7.35
+    d0, d1 = s.index[0], s.index[-1]
+    fx = lambda d: X0 + (X1 - X0) * (pd.DatetimeIndex(np.atleast_1d(d)) - d0).days / (d1 - d0).days  # noqa: E731
+    lo, hi = np.log(s.min() * 0.8), np.log(s.max() * 1.25)
+    fy = lambda v: Y0 + (Y1 - Y0) * (np.log(np.asarray(v, float)) - lo) / (hi - lo)  # noqa: E731
+    for v in (1000, 3000, 10000, 30000):
+        if np.exp(lo) < v < np.exp(hi):
+            ax.plot([X0, X1], [fy(v)] * 2, color="#1F242B", lw=1.2, zorder=0)
+            sc.tekst(X0 - 0.12, fy(v), _tys(v), 17, GREY, "Inter", ha="right")
+    for rok in range((d0.year // 10 + 1) * 10, d1.year + 1, 10):
+        sc.tekst(fx(pd.Timestamp(f"{rok}-01-01"))[0], Y0 - 0.32, str(rok), 18, GREY, "Inter")
+    sc.tekst(X0, 8.3, "NIKKEI 225", 50, ha="left")
+    # schody: dopasowanie wzrostu z lat przed szczytem, stopnie co 2 lata, dalej przerywane
+    dni = (przed.index - d0).days.to_numpy()
+    a_, b_ = np.polyfit(dni, np.log(przed.to_numpy(dtype=float)), 1)
+    stopnie_przed, stopnie_dalej = [], []
+    krok = 730
+    for k in range(0, int((d1 - d0).days / krok) + 1):
+        da, db = k * krok, min((k + 1) * krok, (d1 - d0).days)
+        v = np.exp(b_ + a_ * db)
+        seg = [[(fx(d0 + pd.Timedelta(days=da))[0], fy(np.exp(b_ + a_ * da))), (fx(d0 + pd.Timedelta(days=da))[0], fy(v)),
+                (fx(d0 + pd.Timedelta(days=db))[0], fy(v))]]
+        (stopnie_przed if d0 + pd.Timedelta(days=da) < szczyt_dzien else stopnie_dalej).append(seg[0])
+    okno = Rectangle((X0, Y0 - 0.1), X1 - X0, Y1 - Y0 + 0.35, fc="none", ec="none")
+    ax.add_patch(okno)
+    sch_przed = [ax.plot(*zip(*p), color=YELLOW, lw=3.5, alpha=0, zorder=2, solid_joinstyle="miter")[0]
+                 for p in stopnie_przed]
+    sch_dalej = [ax.plot(*zip(*p), color=YELLOW, lw=2.5, ls=(0, (4, 4)), alpha=0, zorder=2)[0]
+                 for p in stopnie_dalej]
+    for l_ in sch_przed + sch_dalej:
+        l_.set_clip_path(okno)
+    tyt_sch = sc.tekst(fx(d0 + (szczyt_dzien - d0) * 0.5)[0] + 0.3, fy(np.exp(b_ + a_ * (szczyt_dzien - d0).days * 0.5)) + 0.9,
+                       "SCHODY", 30, YELLOW, alpha=0)
+    xs, ys = np.asarray(fx(s.index), float), fy(s.to_numpy())
+    i_sz = int(np.searchsorted(s.index, szczyt_dzien))
+    lin_przed = Linia(ax, xs[:i_sz + 1], ys[:i_sz + 1], color=FG, lw=2.2, zorder=4)
+    i_pw = int(np.searchsorted(s.index, powrot)) if powrot is not None else len(s) - 1
+    lin_spad = Linia(ax, xs[i_sz:i_pw + 1], ys[i_sz:i_pw + 1], color=RED, lw=2.2, zorder=4)
+    lin_po = Linia(ax, xs[i_pw:], ys[i_pw:], color=FG, lw=2.2, zorder=4)
+    kr_sz, = ax.plot([xs[i_sz]], [ys[i_sz]], "o", ms=14, color=YELLOW, mec=BG, mew=2.5, zorder=6, alpha=0)
+    t_sz = sc.tekst(xs[i_sz], ys[i_sz] + 0.42, str(szczyt_dzien.year), 30, YELLOW, alpha=0)
+    poziom, = ax.plot([], [], color=GREY, lw=2, ls=(0, (6, 5)), zorder=3)
+    sila_przed = sc.tekst(X0 + 0.25, 7.65, f"{przed.index[0].year}–{szczyt_dzien.year}: siła schodów {znak(t_przed)}",
+                          26, GREEN if t_przed >= 2 else FG, "Inter", "semibold", ha="left", alpha=0)
+    sila_potem = sc.tekst(X1, Y0 + 0.35, f"{szczyt_dzien.year}–{d1.year}: siła schodów {znak(t_potem)}",
+                          26, GREEN if t_potem >= 2 else GREY, "Inter", "semibold", ha="right", alpha=0)
+    if powrot is not None:
+        lata_ = int(round((powrot - szczyt_dzien).days / 365.25))
+        yk = fy(szczyt) + 0.55
+        klamra, = ax.plot([], [], color=FG, lw=2.5, zorder=6)
+        t_lata = sc.tekst((xs[i_sz] + xs[i_pw]) / 2, yk + 0.38, count_text(lata_, "rok", "lata", "lat").upper(),
+                          34, FG, alpha=0)
+    T1, T_SCH, T_SZ, T_DALEJ, T2, T3, T_KL, T_KON = 0.4, 0.9, 4.6, 5.4, 6.4, 10.4, 10.8, 13.0
+    lin_spad_kon = T2 + (T3 - T2) * (i_pw - i_sz) / max(1, len(s) - 1 - i_sz)
+
+    def update(t):
+        lin_przed.do(lin(t, T1, T_SZ))
+        for j, l_ in enumerate(sch_przed):
+            l_.set_alpha(0.9 * gladko(t, T_SCH + (T_SZ - T_SCH) * j / max(1, len(sch_przed)),
+                                      T_SCH + (T_SZ - T_SCH) * (j + 1) / max(1, len(sch_przed))))
+        tyt_sch.set_alpha(gladko(t, 2.6, 3.1))
+        a = gladko(t, T_SZ, T_SZ + 0.3)
+        kr_sz.set_alpha(a)
+        t_sz.set_alpha(a)
+        sila_przed.set_alpha(gladko(t, T_SZ + 0.2, T_SZ + 0.7) * (1 - 0.5 * gladko(t, T3, T3 + 0.4)))
+        for j, l_ in enumerate(sch_dalej):
+            l_.set_alpha(0.6 * gladko(t, T_DALEJ + 0.12 * j, T_DALEJ + 0.12 * j + 0.3))
+        lin_spad.do(lin(t, T2, lin_spad_kon))
+        lin_po.do(lin(t, lin_spad_kon, T3))
+        u = lin(t, T2, lin_spad_kon)
+        poziom.set_data(([xs[i_sz], xs[i_sz] + (xs[i_pw] - xs[i_sz]) * u], [fy(szczyt)] * 2) if u > 0 else ([], []))
+        if powrot is not None:
+            k = gladko(t, T_KL, T_KL + 0.5)
+            xa, xb = xs[i_sz], xs[i_pw]
+            klamra.set_data(([xa, xa, xb, xb], [yk - 0.18, yk, yk, yk - 0.18]) if k > 0 else ([], []))
+            klamra.set_alpha(k)
+            t_lata.set_alpha(k)
+        sila_potem.set_alpha(gladko(t, T_KL + 0.6, T_KL + 1.1))
+
+    return sc, update, T_KON
+
+
+def a_trzymanie_spadki(D):
+    """„Tyle że trzymanie też ma swoją cenę: przesiedzisz całe spadki, a na CFD za każdą noc płacisz swap.”
+    S&P 500 kup i trzymaj (^GSPC, okres badania): kiedy linia przechodzi przez spadek o ponad 20% od szczytu,
+    obszar spadku robi się czerwony z wielkością spadku; pod wykresem co miesiąc mała czerwona kreska SWAP."""
+    s = D.spx()
+    sc = Scena(dane=True)
+    ax = sc.ax
+    X0, X1, Y0, Y1 = 1.2, 15.2, 1.75, 7.3
+    v = s.to_numpy(dtype=float)
+    fx = lambda i: X0 + (X1 - X0) * np.asarray(i) / (len(v) - 1)  # noqa: E731
+    lo, hi = v.min() * 0.92, v.max() * 1.04
+    fy = lambda x: Y0 + (Y1 - Y0) * (np.asarray(x) - lo) / (hi - lo)  # noqa: E731
+    sc.tekst(X0, 8.3, "KUP I TRZYMAJ · S&P 500", 50, ha="left")
+    for rok in range(s.index[0].year // 5 * 5 + 5, s.index[-1].year + 1, 5):
+        i = int(np.searchsorted(s.index, pd.Timestamp(f"{rok}-01-01")))
+        sc.tekst(fx(i), Y0 - 0.32, str(rok), 18, GREY, "Inter")
+    szczyt = np.maximum.accumulate(v)
+    dd = v / szczyt - 1
+    # spadki > 20%: od szczytu do powrotu (albo do końca), dołek = najniższy punkt
+    spadki = []
+    i = 0
+    while i < len(v):
+        if dd[i] < -0.2:
+            a = int(np.flatnonzero(v[:i + 1] == szczyt[i])[-1])
+            b = i
+            while b < len(v) and v[b] < szczyt[a]:
+                b += 1
+            dol = a + int(np.argmin(v[a:b]))
+            spadki.append((a, dol, min(b, len(v) - 1), dd[dol]))
+            i = b
+        i += 1
+    linia = Linia(ax, fx(np.arange(len(v))), fy(v), color=FG, lw=2.2, zorder=4)
+    plamy = []
+    for a, dol, b, d in spadki:
+        idx = np.arange(a, b + 1)
+        p = ax.fill_between(fx(idx), fy(v[idx]), fy(szczyt[idx]), color=RED, alpha=0, lw=0, zorder=3)
+        # nad płaską górą obszaru (tam nie ma linii, bo cena jest pod szczytem)
+        tx = sc.tekst(fx((a + b) / 2), fy(szczyt[a]) + 0.32, f"{pl(100 * d, 0)}%", 30, RED, alpha=0, zorder=6)
+        plamy.append((p, tx, a, dol))
+    Y_SWAP = 0.75
+    sc.tekst(X0 - 0.1, Y_SWAP, "SWAP", 18, GREY, "Inter", "semibold", ha="right")
+    mies = np.flatnonzero(np.r_[True, s.index.month[1:] != s.index.month[:-1]])
+    swap = LineCollection([[(fx(i), Y_SWAP - 0.13), (fx(i), Y_SWAP + 0.13)] for i in mies], colors=[RED],
+                          linewidths=1.4, alpha=0.7, zorder=4)
+    ax.add_collection(swap)
+    T0, T1, T_KON = 0.4, 7.0, 10.0
+
+    def update(t):
+        u = lin(t, T0, T1)
+        linia.do(u)
+        teraz = u * (len(v) - 1)
+        for p, tx, a, dol in plamy:
+            p.set_alpha(0.32 * (teraz >= a) * min(1.0, max(0.0, (teraz - a) / max(1, dol - a))))
+            tx.set_alpha(min(1.0, max(0.0, (teraz - dol) / 40)))
+        n = int(np.searchsorted(mies, teraz, side="right"))
+        swap.set_segments([[(fx(i), Y_SWAP - 0.13), (fx(i), Y_SWAP + 0.13)] for i in mies[:n]])
+
+    return sc, update, T_KON
+
+
+# ============================================================
 # LISTA ANIMACJI
 # ============================================================
 
@@ -4337,6 +4680,16 @@ SCENY = [
     Anim("5_08_rady_razem", a_rady_razem_v2(), "5. Trzy rady 16.12 na jednej planszy (po „…trzymanie potrafi spaść "
          "mocniej”)"),
     Anim("5_08a_rady_numery", a_rady_razem_v2(True), "5. „Co z tego masz Ty? Trzy rzeczy.”: same numery 1–2–3"),
+    Anim("5_02a_short_pod_prad_long_na_schodach", a_schody_long_short, "5. Rada 2 (27.12): „Na rynku, który latami "
+         "rósł, short tylko dlatego, że trend jest spadkowy, to gra pod prąd. A long z trendem to głównie zarabianie "
+         "na tym, że rynek i tak rósł.” Short stacza się, schody i tak go wywożą; long jedzie, TREND przekreślony, "
+         "SCHODY (ilustracja)"),
+    Anim("5_02b_nikkei_schody_przeszlosc", a_nikkei, "5. Rada 2 (27.12): „…siła schodów opisuje przeszłość… Nikkei "
+         "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
+         "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),
+    Anim("5_03a_trzymanie_spadki", a_trzymanie_spadki, "5. Rada 3 (27.12): „Tyle że trzymanie też ma swoją cenę: "
+         "przesiedzisz całe spadki, a na CFD za każdą noc płacisz swap.” S&P 500 z czerwonymi spadkami >20% "
+         "i kreskami swapu", "świece S&P 500 (yahoo:^GSPC)"),
 ]
 
 

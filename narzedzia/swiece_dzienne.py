@@ -122,6 +122,15 @@ AKTYWA_DZIENNE = {
         "tick": 0.01,
         "opis": "Bitcoin (Yahoo)",
     },
+    # Nikkei 225 od 1965 (Yahoo ^N225): animacja 5_02b do odcinka o trendzie (szczyt 1989 i lata po nim).
+    # Osobny plik N225.csv, bo „yahoo:^N225” z badania --szeroki zaczyna się w 1990.
+    "N225": {
+        "zrodlo": "yahoo", "symbol": "^N225", "od": "1965-01-01",
+        "commission": 0.0005,
+        "spread_pct": 0.0,
+        "tick": 0.01,
+        "opis": "Nikkei 225 (indeks)",
+    },
     # Berkshire Hathaway A — na niej autor MOC to MOO (Reddit) grał.
     # Jedna akcja kosztuje setki tysięcy USD: przy 10 000 USD silnik
     # liczy ułamek akcji (w realu na BRK.A niemożliwe; BRK.B ma ten sam

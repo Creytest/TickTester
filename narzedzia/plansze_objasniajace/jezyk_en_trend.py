@@ -62,6 +62,12 @@ DOKLADNE = {
         "simulation: the same random 10-year chart, once flat, once with gold's drift · random long entries, TP = SL = 3.4%",
     "CZY": "OR",
     "SCHODY?": "ESCALATOR?",
+    "SCHODY": "ESCALATOR",
+    "STRATA": "LOSS",
+    "ZYSK": "PROFIT",
+    "NIKKEI 225": "NIKKEI 225",
+    "SWAP": "SWAP",
+    "KUP I TRZYMAJ · S&P 500": "BUY AND HOLD · S&P 500",
     "TREND CZY SCHODY?": "TREND OR ESCALATOR?",
     "RZUT MONETĄ": "COIN TOSS",
     "TREND Z KSIĄŻKI": "TEXTBOOK TREND",
@@ -193,6 +199,8 @@ DOKLADNE = {
 _MIES = r"(\d{4}-\d{2}-\d{2})"
 
 WZORCE = [   # regex na cały napis (liczby już po angielsku: 3.4, 4,850)
+    (r"(\d{4})–(\d{4}): siła schodów ([+−][\d.]+)", r"\1–\2: escalator strength \3"),
+    (r"(\d+) (?:ROK|LATA|LAT)", lambda m: f"{m[1]} {_l(m[1], 'YEAR', 'YEARS')}"),
     (r"([\d,]+) WYKRES(?:Y|ÓW)? Z MONETY", lambda m: f"{m[1]} {_l(m[1], 'COIN CHART', 'COIN CHARTS')}"),
     (r"średnia z ([\d,]+) wykresów z monety", r"average of \1 coin charts"),
     (r"KUPUJESZ NA ZAMKNIĘCIU · TP I SL PO ([\d.]+)%", r"BUY ON THE CLOSE · TP AND SL AT \1%"),

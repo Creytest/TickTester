@@ -29,6 +29,8 @@ Wyniki: nagrania/Trend/wyniki_event_study/
     dekady.csv      — wyścig w każdej dekadzie (Murphy, potwierdzone),
     wariancja.csv   — test wariancji z pasem,
     murphy_opis.csv — czas bez trendu, stracona część ruchu, długość fal,
+    strony_moneta.csv — longi i shorty osobno w każdym wykresie z monety
+                      (trend średni, definicje STRONY_DEFINICJE; czyta analizy/schody_shorty.py),
     trend_<rynek>_<stopień>.png, wariancja_<rynek>.png, murphy_rynki_<stopień>.png.
 
 Uruchomienie:
@@ -147,6 +149,10 @@ DEFINITIONS = {
     "momentum": "Momentum 12 mies.",
 }
 # Krótsze podpisy na wykresach.
+# Definicje, z których analizy/schody_shorty.py liczy longi i shorty w rozpisce.
+STRONY_DEFINICJE = ("murphy", "donchian", "sma", "momentum")
+STRONY_KLUCZE = (("longi_wygrane", "wins_up"), ("longi_n", "n_up"),
+                 ("shorty_wygrane", "wins_dn"), ("shorty_n", "n_dn"))
 LABELS = {
     "murphy": "Murphy\nszczyty i dołki",
     "murphy_bez": "Murphy\nbez potwierdzenia",
@@ -260,6 +266,11 @@ def study(name: str, close: pd.Series, rng):
         if (s + 1) % 100 == 0:
             print(f"    moneta {s + 1}/{N_SIM}")
 
+    # Longi i shorty osobno w każdym wykresie z monety (zakres monety w rozpisce schody_shorty.py).
+    strony = pd.DataFrame({"rynek": name, "sim": np.arange(len(sims)),
+                           **{kol: [sum(x[(MAIN_DEGREE, d)][k] for d in STRONY_DEFINICJE) for x in sims]
+                              for kol, k in STRONY_KLUCZE}})
+
     # Kontrola LOSOWE DNI: wynik wyścigu z każdej świecy w obu kierunkach.
     pool_out = {d: race(logc, np.arange(len(logc)), a) for d, a in params["a"].items()}
 
@@ -337,7 +348,7 @@ def study(name: str, close: pd.Series, rng):
             "moneta_p": _p(obs, sv) if len(sv) else np.nan,
         })
 
-    return rows, dec_rows, vr_rows, desc_rows, pooled
+    return rows, dec_rows, vr_rows, desc_rows, pooled, strony
 
 
 def make_row(meta: dict, data: dict) -> dict:
@@ -632,10 +643,10 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(SEED)
 
-    all_rows, all_dec, all_vr, all_desc, to_pool = [], [], [], [], []
+    all_rows, all_dec, all_vr, all_desc, to_pool, all_strony = [], [], [], [], [], []
     for name, close, in_pool in series_list(synthetic, szeroki):
         print("\n" + "=" * 60 + f"\n{name}\n" + "=" * 60)
-        rows, dec, vr, desc, pooled = study(name, close, rng)
+        rows, dec, vr, desc, pooled, strony = study(name, close, rng)
         all_rows += rows
         all_dec += dec
         all_vr += vr
@@ -644,6 +655,8 @@ def main():
             to_pool.append(pooled)
             GROUP_ORDER.append(name)
         summary = save_tables(all_rows, all_dec, all_vr, all_desc, to_pool, out_dir)
+        all_strony.append(strony)
+        pd.concat(all_strony, ignore_index=True).to_csv(out_dir / "strony_moneta.csv", index=False)
         save_charts(summary, pd.DataFrame(all_vr), name)
         for r in rows:
             if r["stopien"] == MAIN_DEGREE:

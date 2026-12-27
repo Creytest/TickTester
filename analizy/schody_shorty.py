@@ -8,7 +8,9 @@ i dla każdego rynku liczy:
     rok temu), ważone liczbą zdarzeń,
   - schody: zmiana ceny w okresie badania (ten sam okres co w summary.csv), średnio rocznie
     i „siła schodów” t = średni dzienny zwrot / błąd średniej (wzrost względem szumu),
-  - klasę rynku: schody w górę (t ≥ 2), schody w dół (t ≤ −2), bez wyraźnych schodów (pomiędzy).
+  - klasę rynku: schody w górę (t ≥ 2), schody w dół (t ≤ −2), bez wyraźnych schodów (pomiędzy),
+  - zakres monety dla longów i shortów: 95% wyników na wykresach z monety (te same schody, bez trendu),
+    z strony_moneta.csv z event_study_trend.py --szeroki. Wynik w zakresie = rzut monetą, nawet 56%.
 Tylko z przeszłości: schody z ostatnich dekad nie gwarantują, że będą dalej.
 
 Uruchomienie (po event_study_trend.py --szeroki: pliki z Yahoo są już na dysku):
@@ -42,8 +44,9 @@ from analizy import event_study_trend as ets  # noqa: E402
 
 TREND = ROOT / "nagrania" / "Trend"
 SUMMARY_SZ = TREND / "wyniki_event_study_szeroki" / "summary.csv"
+STRONY = TREND / "wyniki_event_study_szeroki" / "strony_moneta.csv"
 OUT = TREND / "schody_shorty"
-DEFINICJE = ["murphy", "donchian", "sma", "momentum"]
+DEFINICJE = list(ets.STRONY_DEFINICJE)
 STOPIEN = ets.MAIN_DEGREE
 PROG_T = 2.0          # |t| ≥ 2: wzrost (spadek) wyraźnie większy niż szum
 
@@ -101,6 +104,22 @@ def schody(close: pd.Series) -> dict:
             "sila_t": t, "lata": lata}
 
 
+def zakresy(sims: pd.DataFrame | None) -> dict:
+    """Moneta dla longów i shortów: średnia i pas 95% (wygrane i wejścia zsumowane po rynkach w każdym losowaniu)."""
+    out = {f"{st}_moneta_{k}": np.nan for st in ("longi", "shorty") for k in ("pct", "dol", "gora")}
+    if sims is None or sims.empty:
+        return out
+    s = sims.groupby("sim")[["longi_wygrane", "longi_n", "shorty_wygrane", "shorty_n"]].sum()
+    lo, hi = (1 - ets.BAND) / 2, 1 - (1 - ets.BAND) / 2
+    for st in ("longi", "shorty"):
+        ok = s[f"{st}_n"] > 0
+        r = 100 * s.loc[ok, f"{st}_wygrane"] / s.loc[ok, f"{st}_n"]
+        if len(r):
+            out.update({f"{st}_moneta_pct": r.mean(), f"{st}_moneta_dol": r.quantile(lo),
+                        f"{st}_moneta_gora": r.quantile(hi)})
+    return out
+
+
 def klasa(t: float) -> str:
     return "gora" if t >= PROG_T else "dol" if t <= -PROG_T else "brak"
 
@@ -115,7 +134,7 @@ def sztuczne():
     rng = np.random.default_rng(46)
     nazwy = [n for g in ets.SZEROKI.values() for n in g][:46]
     dates = pd.bdate_range("1995-01-02", "2025-12-31")
-    rows, ceny = [], {}
+    rows, ceny, sims = [], {}, []
     for k, n in enumerate(nazwy):
         mu = rng.choice([0.45, 0.0, -0.3], p=[0.5, 0.35, 0.15]) * 0.0012
         r = rng.normal(mu, 0.012, len(dates))
@@ -128,10 +147,15 @@ def sztuczne():
                              wygrane_w_gore_pct=50 + przewaga + rng.normal(0, 5),
                              wygrane_w_dol_pct=50 - przewaga + rng.normal(0, 5),
                              wygrane_pct=np.nan, zdarzenia=nl + ns))
-    return pd.DataFrame(rows), ceny
+        nl = sum(r["zdarzenia_w_gore"] for r in rows[-len(DEFINICJE):])
+        ns = sum(r["zdarzenia_w_dol"] for r in rows[-len(DEFINICJE):])
+        sims.append(pd.DataFrame({"rynek": n, "sim": np.arange(200),
+                                  "longi_wygrane": rng.binomial(nl, (50 + przewaga) / 100, 200), "longi_n": nl,
+                                  "shorty_wygrane": rng.binomial(ns, (50 - przewaga) / 100, 200), "shorty_n": ns}))
+    return pd.DataFrame(rows), ceny, pd.concat(sims, ignore_index=True)
 
 
-def tabela(summary: pd.DataFrame, ceny: dict | None) -> pd.DataFrame:
+def tabela(summary: pd.DataFrame, ceny: dict | None, sims: pd.DataFrame | None) -> pd.DataFrame:
     ls = longi_shorty(summary)
     ksiazka = longi_shorty(summary, ["murphy"])
     wiersze = []
@@ -147,7 +171,8 @@ def tabela(summary: pd.DataFrame, ceny: dict | None) -> pd.DataFrame:
                         "longi_pct": r["longi_pct"], "longi_n": int(r["nl"]),
                         "shorty_pct": r["shorty_pct"], "shorty_n": int(r["ns"]),
                         "ksiazka_longi_pct": ksiazka.loc[rynek, "longi_pct"],
-                        "ksiazka_shorty_pct": ksiazka.loc[rynek, "shorty_pct"]})
+                        "ksiazka_shorty_pct": ksiazka.loc[rynek, "shorty_pct"],
+                        **zakresy(None if sims is None else sims[sims["rynek"] == rynek])})
     if not wiersze:
         sys.exit("Brak rynków do rozpiski.")
     t = pd.DataFrame(wiersze)
@@ -155,8 +180,8 @@ def tabela(summary: pd.DataFrame, ceny: dict | None) -> pd.DataFrame:
     return t.sort_values(["schody", "sila_t"], key=lambda c: c.map(kolej) if c.name == "schody" else -c)
 
 
-def grupy(t: pd.DataFrame) -> pd.DataFrame:
-    """Longi i shorty razem w każdej klasie, ważone liczbą zdarzeń."""
+def grupy(t: pd.DataFrame, sims: pd.DataFrame | None) -> pd.DataFrame:
+    """Longi i shorty razem w każdej klasie, ważone liczbą zdarzeń, i zakres monety dla całej klasy."""
     rows = []
     for k, podpis, kolor in KLASY:
         g = t[t["schody"] == k]
@@ -165,7 +190,8 @@ def grupy(t: pd.DataFrame) -> pd.DataFrame:
         rows.append({"schody": k, "podpis": podpis, "kolor": kolor, "rynki": len(g),
                      "longi_pct": (g["longi_pct"] * g["longi_n"]).sum() / g["longi_n"].sum(),
                      "shorty_pct": (g["shorty_pct"] * g["shorty_n"]).sum() / g["shorty_n"].sum(),
-                     "longi_n": int(g["longi_n"].sum()), "shorty_n": int(g["shorty_n"].sum())})
+                     "longi_n": int(g["longi_n"].sum()), "shorty_n": int(g["shorty_n"].sum()),
+                     **zakresy(None if sims is None else sims[sims["rynek"].isin(g["rynek"])])})
     return pd.DataFrame(rows)
 
 
@@ -177,6 +203,25 @@ def kolor_wyniku(p: float) -> str:
     return GREEN if p >= 52.5 else RED if p <= 47.5 else FG
 
 
+def kolor_strony(r, strona: str) -> str:
+    """Kolor wyniku = co dają same schody: zielony, gdy nawet moneta wygrywała ponad 50% (cały zakres nad 50),
+    czerwony, gdy cały zakres monety pod 50, biały, gdy moneta raz wygrywa, raz przegrywa (rzut monetą).
+    Bez zakresu monety (stary plik z badania): jak dawniej, od samego wyniku."""
+    dol, gora = r[f"{strona}_moneta_dol"], r[f"{strona}_moneta_gora"]
+    if pd.isna(dol):
+        return kolor_wyniku(r[f"{strona}_pct"])
+    dol, gora = round(dol), round(gora)   # tak jak w napisie zakresu
+    return GREEN if dol > 50 else RED if gora < 50 else FG
+
+
+def zakres_txt(r, strona: str) -> tuple[str, str]:
+    """Zakres monety „44–57” i jego kolor: żółty, gdy prawdziwy wynik wypadł poza zakres."""
+    dol, gora, p = r[f"{strona}_moneta_dol"], r[f"{strona}_moneta_gora"], r[f"{strona}_pct"]
+    if pd.isna(dol):
+        return "", GREY
+    return f"{pl(dol)}–{pl(gora)}", YELLOW if p > gora or p < dol else GREY
+
+
 def rozpiska(t: pd.DataFrame, g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figure:
     """A4 pionowo: tabela wszystkich rynków pogrupowana na klasy schodów."""
     fig = plt.figure(figsize=(8.27, 11.69))
@@ -185,50 +230,71 @@ def rozpiska(t: pd.DataFrame, g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figur
     ax.set_xlim(0, 100)
     ax.set_ylim(0, 141.4)
     ax.axis("off")
+    moneta = t["longi_moneta_dol"].notna().any()
     y = 135.5
     ax.text(5, y, "SCHODY, LONGI I SHORTY", fontsize=24, fontfamily=TITLE_FONT, color=FG, va="center")
     y -= 4.6
-    ax.text(5, y, f"{len(t)} rynków · trend średni · TP = SL, więc powyżej 50% to zysk przed kosztami",
-            fontsize=8.5, color=GREY, va="center")
+    ax.text(5, y, f"{len(t)} rynków · trend średni · TP = SL, więc powyżej 50% to zysk przed kosztami"
+            + (" · obok wyniku: zakres monety" if moneta else ""), fontsize=8.5, color=GREY, va="center")
     if sztuczne_dane:
         ax.text(95, 135.5, "WYMYŚLONE DANE", fontsize=9, color=YELLOW, ha="right", va="center")
-    kol = [(5, "Rynek", "left"), (42, "Lata", "left"), (62, "Cena rocznie", "right"),
-           (74, "Siła schodów", "right"), (85, "Longi", "right"), (95, "Shorty", "right")]
+    # x: rynek, lata, cena rocznie, siła schodów, longi (wynik | moneta), shorty (wynik | moneta)
+    X_LAT, X_CENA, X_SILA, X_L, X_S = (32, 52, 63, 74, 88) if moneta else (42, 62, 74, 85, 95)
+    kol = [(5, "Rynek", "left"), (X_LAT, "Lata", "left"), (X_CENA, "Cena rocznie", "right"),
+           (X_SILA, "Siła schodów", "right"), (X_L, "Longi", "right"), (X_S, "Shorty", "right")]
+    if moneta:
+        kol += [(X_L + 1.5, "moneta", "left"), (X_S + 1.5, "moneta", "left")]
     y -= 6
     for x, s, ha in kol:
         ax.text(x, y, s, fontsize=8, color=GREY, ha=ha, va="center", fontweight="bold")
-    wiersz = (y - 15.5) / (len(t) + 3 * len(g) + 2)
+    stopka_h = 19.0 if moneta else 15.5
+    wiersz = (y - stopka_h) / (len(t) + 3 * len(g) + 2)
     wiersz = min(2.35, wiersz)
     y -= 2.2
     for _, gr in g.iterrows():
         y -= wiersz * 1.25
-        ax.text(5, y, f"{gr['podpis']}  ·  {gr['rynki']} rynków  ·  razem: longi {pl(gr['longi_pct'])}%, "
-                      f"shorty {pl(gr['shorty_pct'])}%", fontsize=8.5, color=gr["kolor"], va="center",
-                fontweight="bold")
+        strony = []
+        for st in ("longi", "shorty"):
+            z, _ = zakres_txt(gr, st)
+            strony.append(f"{st} {pl(gr[f'{st}_pct'])}%" + (f" (moneta {z}%)" if z else ""))
+        ax.text(5, y, f"{gr['podpis']}  ·  {gr['rynki']} rynków  ·  razem: " + ", ".join(strony), fontsize=8.5,
+                color=gr["kolor"], va="center", fontweight="bold")
         y -= wiersz * 0.35
         ax.plot([5, 95], [y, y], color=DIM, lw=0.6)
         for _, r in t[t["schody"] == gr["schody"]].iterrows():
             y -= wiersz
             ax.text(5, y, r["rynek"], fontsize=7.8, color=FG, va="center")
-            ax.text(42, y, f"{r['od']}–{r['do']}", fontsize=7.8, color=GREY, va="center")
-            ax.text(62, y, f"{znak(r['rocznie_pct'])}%", fontsize=7.8, color=FG, ha="right", va="center")
-            ax.text(74, y, znak(r["sila_t"]), fontsize=7.8, color=GREY, ha="right", va="center")
-            ax.text(85, y, f"{pl(r['longi_pct'])}%", fontsize=7.8, color=kolor_wyniku(r["longi_pct"]),
-                    ha="right", va="center")
-            ax.text(95, y, f"{pl(r['shorty_pct'])}%", fontsize=7.8, color=kolor_wyniku(r["shorty_pct"]),
-                    ha="right", va="center")
+            ax.text(X_LAT, y, f"{r['od']}–{r['do']}", fontsize=7.8, color=GREY, va="center")
+            ax.text(X_CENA, y, f"{znak(r['rocznie_pct'])}%", fontsize=7.8, color=FG, ha="right", va="center")
+            ax.text(X_SILA, y, znak(r["sila_t"]), fontsize=7.8, color=GREY, ha="right", va="center")
+            for st, x in (("longi", X_L), ("shorty", X_S)):
+                ax.text(x, y, f"{pl(r[f'{st}_pct'])}%", fontsize=7.8, color=kolor_strony(r, st),
+                        ha="right", va="center")
+                z, kz = zakres_txt(r, st)
+                if z:
+                    ax.text(x + 1.5, y, z, fontsize=7, color=kz, ha="left", va="center")
     stopka = [
         "Longi / shorty: jak często po potwierdzeniu trendu wzrostowego (spadkowego) cena doszła do take profitu",
         "przed stop lossem. TP i SL w tej samej odległości (typowy ruch rynku w 2 tygodnie). Średnio z 4 definicji",
         "trendu: wyższe szczyty i dołki (A-B-C), najwyżej od 4 tygodni, cena vs SMA 200, wyżej niż rok temu.",
+    ]
+    if moneta:
+        stopka += [
+            "Moneta: zakres, w który wpadło 95% wyników na 1000 wykresów z monety z tymi samymi schodami, ale bez trendu.",
+            "Wynik w tym zakresie to tyle, co rzut monetą, nawet jeśli wynosi 56%. Żółty zakres: wynik wypadł poza niego.",
+            "Kolor wyniku: zielony, gdy nawet moneta wygrywała tu ponad 50% (schody pomagają tej stronie), czerwony,",
+            "gdy moneta przegrywała, biały, gdy moneta raz wygrywa, raz przegrywa.",
+        ]
+    stopka += [
         "Siła schodów: średni dzienny ruch ceny podzielony przez jego błąd (t). Schody, gdy siła ≥ 2 albo ≤ −2,",
         "czyli wzrost (spadek) wyraźnie większy niż wahania. Cena rocznie: średnia zmiana ceny",
         "w okresie testu, bez dywidend i rolowania kontraktów. Dane: Yahoo Finance, dzienne zamknięcia.",
         "Wyniki historyczne nie gwarantują przyszłych. Schody z ostatnich dekad mogą się skończyć.",
     ]
+    y0 = 2.6 + 1.7 * (len(stopka) - 1)
     for k, s in enumerate(stopka):
-        ax.text(5, 12.4 - 1.7 * k, s, fontsize=6.6, color=GREY, va="center")
-    ax.text(95, 1.6, "BACKTEST INTERNETU", fontsize=9, fontfamily=TITLE_FONT, color=DIM, ha="right", va="center")
+        ax.text(5, y0 - 1.7 * k, s, fontsize=6.6, color=GREY, va="center")
+    ax.text(95, 1.2, "BACKTEST INTERNETU", fontsize=9, fontfamily=TITLE_FONT, color=DIM, ha="right", va="center")
     return fig
 
 
@@ -242,17 +308,24 @@ def plansza_grupy(g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figure:
     n = len(g)
     szer = 4.4
     x0 = 8 - (n * szer + (n - 1) * 0.5) / 2
+    moneta = g["longi_moneta_dol"].notna().any()
     for i, (_, gr) in enumerate(g.iterrows()):
         x = x0 + i * (szer + 0.5)
         ax.add_patch(plt.Rectangle((x, 1.3), szer, 6.2, color=PANEL, lw=0))
         ax.text(x + szer / 2, 6.85, gr["podpis"], fontsize=30, fontfamily=TITLE_FONT, color=gr["kolor"],
                 ha="center", va="center")
         ax.text(x + szer / 2, 6.15, f"{gr['rynki']} rynków", fontsize=20, color=GREY, ha="center", va="center")
-        for j, (nazwa, p) in enumerate([("LONGI", gr["longi_pct"]), ("SHORTY", gr["shorty_pct"])]):
+        for j, (nazwa, st) in enumerate([("LONGI", "longi"), ("SHORTY", "shorty")]):
             yy = 4.55 - 2.0 * j
             ax.text(x + szer / 2, yy + 0.55, nazwa, fontsize=20, color=GREY, ha="center", va="center")
-            ax.text(x + szer / 2, yy - 0.35, f"{pl(p)}%", fontsize=74, fontfamily=TITLE_FONT,
-                    color=kolor_wyniku(p), ha="center", va="center")
+            ax.text(x + szer / 2, yy - 0.35, f"{pl(gr[f'{st}_pct'])}%", fontsize=74, fontfamily=TITLE_FONT,
+                    color=kolor_strony(gr, st), ha="center", va="center")
+            z, kz = zakres_txt(gr, st)
+            if z:
+                ax.text(x + szer / 2, yy - 1.0, f"moneta {z}%", fontsize=17, color=kz, ha="center", va="center")
+    if moneta:
+        ax.text(8, 0.75, "moneta = zakres na 1000 wykresów z monety: te same schody, bez trendu", fontsize=16,
+                color=GREY, ha="center", va="center")
     if sztuczne_dane:
         ax.text(15.75, 0.2, "PODGLĄD NA WYMYŚLONYCH DANYCH", fontsize=16, color=YELLOW, ha="right")
     return fig
@@ -296,16 +369,20 @@ def main():
     global OUT
     sztuczne_dane = "--sztuczne" in sys.argv
     if sztuczne_dane:
-        summary, ceny = sztuczne()
+        summary, ceny, sims = sztuczne()
         OUT = OUT / "sztuczne"
     else:
         if not SUMMARY_SZ.exists():
             sys.exit(f"Brak {SUMMARY_SZ.relative_to(ROOT)}: najpierw python analizy/event_study_trend.py --szeroki")
         summary, ceny = pd.read_csv(SUMMARY_SZ), None
+        sims = pd.read_csv(STRONY) if STRONY.exists() else None
+        if sims is None:
+            print(f"UWAGA: brak {STRONY.relative_to(ROOT)}, rozpiska bez zakresu monety. Uruchom ponownie "
+                  "python analizy/event_study_trend.py --szeroki (ok. pół godziny), potem ten skrypt.")
     OUT.mkdir(parents=True, exist_ok=True)
 
-    t = tabela(summary, ceny)
-    g = grupy(t)
+    t = tabela(summary, ceny, sims)
+    g = grupy(t, sims)
     t.round(2).to_csv(OUT / "schody_shorty.csv", index=False)
 
     fig = rozpiska(t, g, sztuczne_dane)
@@ -320,8 +397,9 @@ def main():
 
     print(f"{len(t)} rynków (trend {STOPIEN}, średnio z {len(DEFINICJE)} definicji):")
     for _, gr in g.iterrows():
-        print(f"  {gr['podpis']:24s} {gr['rynki']:3d} rynków | longi {gr['longi_pct']:.1f}% (n={gr['longi_n']}) "
-              f"| shorty {gr['shorty_pct']:.1f}% (n={gr['shorty_n']})")
+        print(f"  {gr['podpis']:24s} {gr['rynki']:3d} rynków | longi {gr['longi_pct']:.1f}% (n={gr['longi_n']}, "
+              f"moneta {gr['longi_moneta_dol']:.1f}–{gr['longi_moneta_gora']:.1f}) | shorty {gr['shorty_pct']:.1f}% "
+              f"(n={gr['shorty_n']}, moneta {gr['shorty_moneta_dol']:.1f}–{gr['shorty_moneta_gora']:.1f})")
     print(f"\nWyniki: {OUT.relative_to(ROOT)}")
 
 

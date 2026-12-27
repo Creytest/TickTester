@@ -12,9 +12,20 @@ import numpy as np
 import pandas as pd
 
 AVG_PERIOD = 10          # średni korpus / zakres z 10 świec przed świecą
-DOJI_FACTOR = 0.10       # korpus doji ≤ 10% śr. zakresu (TA-Lib BodyDoji)
-VERY_SHORT_FACTOR = 0.10  # knot „prawie zerowy” ≤ 10% śr. zakresu
+DOJI_FACTOR = 0.10       # „nie doji” w tweezer: korpus > 10% śr. zakresu (TA-Lib BodyDoji)
+VERY_SHORT_FACTOR = 0.10  # (dawny próg knotów świec pojedynczych, do 2026-12-27)
 HAMMER_SHADOW = 2.0      # knot młota ≥ 2 × korpus
+# Świece pojedyncze (doji i młoty) — od 2026-12-27 progi liczone od wysokości
+# SAMEJ świecy (jak u Nisona), a nie od średniej z 10 świec. Między doji
+# (korpus ≤ 5%) a młotem (korpus 15–35%) jest przerwa, więc się nie mylą.
+SINGLE_DOJI_BODY = 0.05     # doji: korpus ≤ 5% wysokości świecy
+SINGLE_DOJI_SHADOW = 0.70   # doji: długi knot ≥ 70% wysokości
+SINGLE_DOJI_OTHER = 0.05    # doji: drugi knot ≤ 5% wysokości
+HAMMER_BODY_MIN = 0.15      # młot: korpus ≥ 15% wysokości
+HAMMER_BODY_MAX = 0.35      # młot: korpus ≤ 35% wysokości
+HAMMER_SHADOW_RANGE = 0.60  # młot: długi knot ≥ 60% wysokości (i ≥ 2 × korpus)
+HAMMER_OTHER = 0.10         # młot: drugi knot ≤ 10% wysokości
+SINGLE_MIN_RANGE = 1.0      # świeca co najmniej tak wysoka jak średnia z 10 poprzednich
 TWEEZER_ATR = 0.05       # dołki / szczyty różnią się o ≤ 5% ATR 14
 SOLDIER_SHADOW = 0.25    # knot w kierunku ruchu ≤ 25% korpusu
 
@@ -107,13 +118,20 @@ def detect_patterns(bars: pd.DataFrame, atr: np.ndarray, plansza: bool = False) 
 
     out = {}
 
-    # 1 świeca
-    out["Dragonfly Doji"] = doji & very_short_up & ~very_short_low
-    out["Gravestone Doji"] = doji & very_short_low & ~very_short_up
-    out["Hammer"] = (not_doji & small_body & (lower >= HAMMER_SHADOW * body)
-                     & very_short_up)
-    out["Inverted Hammer"] = (not_doji & small_body & (upper >= HAMMER_SHADOW * body)
-                              & very_short_low)
+    # 1 świeca: progi względem wysokości samej świecy (zmiana 2026-12-27,
+    # zasady_testu.md → „Zmiany”). Świeca musi być co najmniej średniej wielkości,
+    # żeby drobne świeczki nie łapały się na formacje.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        big = ready & (rng > 0) & (rng >= SINGLE_MIN_RANGE * avg_rng)
+        b, up, low = body / rng, upper / rng, lower / rng
+        doji1 = big & (b <= SINGLE_DOJI_BODY)
+        hammer_body = big & (b >= HAMMER_BODY_MIN) & (b <= HAMMER_BODY_MAX)
+        out["Dragonfly Doji"] = doji1 & (low >= SINGLE_DOJI_SHADOW) & (up <= SINGLE_DOJI_OTHER)
+        out["Gravestone Doji"] = doji1 & (up >= SINGLE_DOJI_SHADOW) & (low <= SINGLE_DOJI_OTHER)
+        out["Hammer"] = (hammer_body & (lower >= HAMMER_SHADOW * body)
+                         & (low >= HAMMER_SHADOW_RANGE) & (up <= HAMMER_OTHER))
+        out["Inverted Hammer"] = (hammer_body & (upper >= HAMMER_SHADOW * body)
+                                  & (up >= HAMMER_SHADOW_RANGE) & (low <= HAMMER_OTHER))
 
     # 2 świece: [t-1, t]
     o1, c1, h1, l1 = _shift(o, 1), _shift(c, 1), _shift(h, 1), _shift(l, 1)

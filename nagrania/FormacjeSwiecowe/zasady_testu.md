@@ -58,6 +58,8 @@ nie jest używana, wzory są w `analizy/formacje_swiecowe.py`.
 
 Sygnał = zamknięcie ostatniej świecy formacji.
 
+Uwaga: definicje 1–4 zmienione 2026-12-27 (sekcja „Zmiany” na dole).
+
 1. **Dragonfly Doji**: korpus ≤ 10% śr_zakres, górny knot ≤ 10% śr_zakres,
    dolny knot > 10% śr_zakres.
 2. **Gravestone Doji**: lustrzanie (długi górny knot, brak dolnego).
@@ -166,3 +168,29 @@ z rysunku (od najstarszej):
 Wszystkie pozostałe zasady (dane, warianty, kontrole, pas, werdykt) bez
 zmian. Wyniki: `wyniki/event_study_candles_plansza/`, uruchomienie
 `python analizy/event_study_candles.py --plansza`.
+
+### 2026-12-27: ostrzejsze definicje doji i młotów (świece pojedyncze)
+
+Powód: Kamil przejrzał wykrycia w HTML-ach z `analizy/podglad_formacji.py`
+i zauważył, że Inverted Hammer często wygląda jak doji, a doji i młoty się
+mylą. Przyczyna: progi świec pojedynczych były liczone względem średniej
+wielkości 10 poprzednich świec, a nie samej świecy. Mała świeca miała więc
+korpus „ponad 10% średniej” (nie doji, czyli młot), choć na oko była doji,
+a „prawie zerowy knot” mógł mieć połowę jej wysokości.
+
+Zmiana dotyczy poprawności WYKRYWANIA (formacje mają wyglądać jak na
+rysunku), nie wyniku. Wprowadzona po obejrzeniu pierwszych wyników —
+w filmie trzeba to powiedzieć. Stara wersja zostaje w historii gita.
+
+Nowe definicje 1–4 (progi od wysokości samej świecy = high − low, jak u Nisona):
+
+| | Dragonfly / Gravestone Doji | Hammer / Inverted Hammer |
+|---|---|---|
+| korpus | ≤ 5% wysokości | 15–35% wysokości |
+| długi knot (dolny / górny) | ≥ 70% wysokości | ≥ 2 × korpus i ≥ 60% wysokości |
+| drugi knot | ≤ 5% wysokości | ≤ 10% wysokości |
+| wielkość świecy | ≥ średnia wysokość 10 poprzednich | ≥ średnia wysokość 10 poprzednich |
+
+Przerwa między doji (korpus do 5%) a młotem (od 15%) sprawia, że jedna świeca
+nie może być jednocześnie doji i młotem. Wersja „kolory jak na planszy” bierze
+te same nowe definicje + kolor. Formacje 2- i 3-świecowe bez zmian.

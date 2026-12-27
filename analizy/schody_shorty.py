@@ -58,7 +58,7 @@ plt.rcParams["font.family"] = ["Inter", "DejaVu Sans"]
 TITLE_FONT = "Anton" if any(f.name == "Anton" for f in font_manager.fontManager.ttflist) else "DejaVu Sans"
 
 KLASY = [  # klucz, podpis, kolor
-    ("gora", "SCHODY W GÓRĘ", GREEN),
+    ("gora", "SCHODY W GÓRĘ", YELLOW),
     ("brak", "BEZ WYRAŹNYCH SCHODÓW", GREY),
     ("dol", "SCHODY W DÓŁ", RED),
 ]
@@ -200,26 +200,30 @@ def grupy(t: pd.DataFrame, sims: pd.DataFrame | None) -> pd.DataFrame:
 # ============================================================
 
 def kolor_wyniku(p: float) -> str:
-    return GREEN if p >= 52.5 else RED if p <= 47.5 else FG
+    """Bez zakresu monety nie wiadomo, czy wynik jest nad nią, więc nigdy nie zielony."""
+    return YELLOW if p >= 52.5 else RED if p <= 47.5 else FG
 
 
 def kolor_strony(r, strona: str) -> str:
-    """Kolor wyniku = co dają same schody: zielony, gdy nawet moneta wygrywała ponad 50% (cały zakres nad 50),
+    """Zielony tylko wtedy, gdy wynik jest nad zakresem monety (trend dał coś ponad schody).
+    Reszta mówi, co dają same schody: żółty, gdy nawet moneta wygrywała ponad 50% (cały zakres nad 50),
     czerwony, gdy cały zakres monety pod 50, biały, gdy moneta raz wygrywa, raz przegrywa (rzut monetą).
-    Bez zakresu monety (stary plik z badania): jak dawniej, od samego wyniku."""
+    Bez zakresu monety (stary plik z badania): od samego wyniku, bez zielonego."""
     dol, gora = r[f"{strona}_moneta_dol"], r[f"{strona}_moneta_gora"]
     if pd.isna(dol):
         return kolor_wyniku(r[f"{strona}_pct"])
+    if r[f"{strona}_pct"] > gora:
+        return GREEN
     dol, gora = round(dol), round(gora)   # tak jak w napisie zakresu
-    return GREEN if dol > 50 else RED if gora < 50 else FG
+    return YELLOW if dol > 50 else RED if gora < 50 else FG
 
 
 def zakres_txt(r, strona: str) -> tuple[str, str]:
-    """Zakres monety „44–57” i jego kolor: żółty, gdy prawdziwy wynik wypadł poza zakres."""
+    """Zakres monety „44–57” i jego kolor: zielony, gdy wynik wypadł nad zakresem, czerwony, gdy pod nim."""
     dol, gora, p = r[f"{strona}_moneta_dol"], r[f"{strona}_moneta_gora"], r[f"{strona}_pct"]
     if pd.isna(dol):
         return "", GREY
-    return f"{pl(dol)}–{pl(gora)}", YELLOW if p > gora or p < dol else GREY
+    return f"{pl(dol)}–{pl(gora)}", GREEN if p > gora else RED if p < dol else GREY
 
 
 def rozpiska(t: pd.DataFrame, g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figure:
@@ -247,7 +251,7 @@ def rozpiska(t: pd.DataFrame, g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figur
     y -= 6
     for x, s, ha in kol:
         ax.text(x, y, s, fontsize=8, color=GREY, ha=ha, va="center", fontweight="bold")
-    stopka_h = 19.0 if moneta else 15.5
+    stopka_h = 20.7 if moneta else 15.5
     wiersz = (y - stopka_h) / (len(t) + 3 * len(g) + 2)
     wiersz = min(2.35, wiersz)
     y -= 2.2
@@ -281,9 +285,10 @@ def rozpiska(t: pd.DataFrame, g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figur
     if moneta:
         stopka += [
             "Moneta: zakres, w który wpadło 95% wyników na 1000 wykresów z monety z tymi samymi schodami, ale bez trendu.",
-            "Wynik w tym zakresie to tyle, co rzut monetą, nawet jeśli wynosi 56%. Żółty zakres: wynik wypadł poza niego.",
-            "Kolor wyniku: zielony, gdy nawet moneta wygrywała tu ponad 50% (schody pomagają tej stronie), czerwony,",
-            "gdy moneta przegrywała, biały, gdy moneta raz wygrywa, raz przegrywa.",
+            "Wynik w tym zakresie to tyle, co rzut monetą, nawet jeśli wynosi 56%.",
+            "Kolor wyniku: zielony tylko, gdy wynik jest nad zakresem monety. Żółty: nawet moneta wygrywała tu ponad 50%",
+            "(schody, nie trend). Czerwony: moneta przegrywała. Biały: moneta raz wygrywa, raz przegrywa.",
+            "Kolor zakresu monety: zielony, gdy wynik jest nad nim, czerwony, gdy wynik jest pod nim.",
         ]
     stopka += [
         "Siła schodów: średni dzienny ruch ceny podzielony przez jego błąd (t). Schody, gdy siła ≥ 2 albo ≤ −2,",
@@ -324,7 +329,7 @@ def plansza_grupy(g: pd.DataFrame, sztuczne_dane: bool) -> plt.Figure:
             if z:
                 ax.text(x + szer / 2, yy - 1.0, f"moneta {z}%", fontsize=17, color=kz, ha="center", va="center")
     if moneta:
-        ax.text(8, 0.75, "moneta = zakres na 1000 wykresów z monety: te same schody, bez trendu", fontsize=16,
+        ax.text(8, 0.75, "moneta = zakres na 1000 wykresów z monety: te same schody, bez trendu · zielony = wynik nad tym zakresem", fontsize=16,
                 color=GREY, ha="center", va="center")
     if sztuczne_dane:
         ax.text(15.75, 0.2, "PODGLĄD NA WYMYŚLONYCH DANYCH", fontsize=16, color=YELLOW, ha="right")

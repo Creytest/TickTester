@@ -28,6 +28,10 @@ Wersja „kolory jak na planszy” (nagrania/FormacjeSwiecowe/wyniki_event_study
     python analizy/event_study_candles.py --plansza
 Sam ranking z istniejącego summary.csv:
     python analizy/event_study_candles.py --ranking
+Dodatkowy test rzadkich formacji (Three White Soldiers / Three Black Crows) na CAŁEJ
+historii danych także na 15 min / 1 h / 4 h (nagrania/FormacjeSwiecowe/wyniki_event_study_historia/,
+główne wyniki bez zmian; da się łączyć z --plansza):
+    python analizy/event_study_candles.py --historia
 """
 
 from pathlib import Path
@@ -95,6 +99,11 @@ OUTPUT_DIR = folder_badania("FormacjeSwiecowe", "wyniki_event_study")
 # _plansza. To samo daje uruchomienie z parametrem --plansza.
 KOLORY_JAK_NA_PLANSZY = False
 
+# --historia: tylko te formacje, wszystkie interwały od początku danych.
+HISTORIA_FORMACJE = ["Three White Soldiers", "Three Black Crows"]
+HISTORIA_START = f"{rsi_study.EARLIEST_YEAR}-01-01"
+TYLKO_FORMACJE = None   # None = wszystkie 12
+
 # Funkcje z event_study_rsi czytają te stałe ze swojego modułu.
 rsi_study.PERIODS = PERIODS
 rsi_study.HORIZON = HORIZON
@@ -161,6 +170,8 @@ def study(bars: pd.DataFrame, asset: str, tf: str, spread_pct: float, rng):
     path = {"h": np.arange(1, HORIZON + 1)}
 
     for name, (direction, _) in PATTERNS.items():
+        if TYLKO_FORMACJE and name not in TYLKO_FORMACJE:
+            continue
         for variant in VARIANTS:
             signal = signals[name]
             if variant == "z_kontekstem":
@@ -442,7 +453,14 @@ def print_rows(rows: list) -> None:
 # ============================================================
 
 def _apply_version() -> None:
-    global KOLORY_JAK_NA_PLANSZY, OUTPUT_DIR
+    global KOLORY_JAK_NA_PLANSZY, OUTPUT_DIR, TYLKO_FORMACJE, SAVE_PNG
+    if "--historia" in sys.argv:
+        TYLKO_FORMACJE = HISTORIA_FORMACJE
+        SAVE_PNG = False   # siatka jest na 12 formacji
+        for tf in PERIODS:
+            PERIODS[tf] = (HISTORIA_START, PERIODS[tf][1])
+        OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_historia")
+        print("Tryb: cała historia,", ", ".join(TYLKO_FORMACJE))
     if "--plansza" in sys.argv:
         KOLORY_JAK_NA_PLANSZY = True
     if KOLORY_JAK_NA_PLANSZY and not OUTPUT_DIR.name.endswith("_plansza"):

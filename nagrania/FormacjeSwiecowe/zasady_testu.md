@@ -58,7 +58,8 @@ nie jest używana, wzory są w `analizy/formacje_swiecowe.py`.
 
 Sygnał = zamknięcie ostatniej świecy formacji.
 
-Uwaga: definicje 1–4 zmienione 2026-12-27 (sekcja „Zmiany” na dole).
+Uwaga: definicje 3–4 (młoty) zmienione 2026-12-27; doji (1–2) zmienione 2026-12-27
+i przywrócone 2026-12-28 (sekcja „Zmiany” na dole).
 
 1. **Dragonfly Doji**: korpus ≤ 10% śr_zakres, górny knot ≤ 10% śr_zakres,
    dolny knot > 10% śr_zakres.
@@ -205,4 +206,15 @@ prawie zawsze na zamknięciu poprzedniej, więc warunek na korpusach przepuszcza
 pary, w których knoty pierwszej wystają poza drugą. Dodany warunek:
 high 2 ≥ high 1 i low 2 ≤ low 1 (Bearish lustrzanie, ten sam warunek).
 Zmiana po pierwszych wynikach, jak przy doji i młotach.
+
+### 2026-12-28: doji z powrotem jak w TA-Lib
+
+Ostra wersja doji z 27.12 (korpus ≤ 5%, knot ≥ 70% wysokości świecy) dawała
+na prawdziwych danych 3–7 wykryć na kombinację, więc 15 z 20 kombinacji
+kończyło się „brak wniosku”. Decyzja Kamila: doji wracają do definicji 1–2
+z góry tego pliku (wzorowanej na TA-Lib). Młoty zostają w wersji z 27.12.
+
+Doji i młot nadal się nie nakładają: młot musi mieć korpus ≥ 15% świecy,
+która jest co najmniej średniej wysokości, czyli korpus > 10% średniej
+wysokości, a doji ma korpus ≤ 10% średniej wysokości.
 

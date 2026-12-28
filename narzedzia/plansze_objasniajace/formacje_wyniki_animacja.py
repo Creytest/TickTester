@@ -72,6 +72,10 @@ ZWROT = [
 ]
 ZWROT_PLIKI = ["zwrot_1_ropa", "zwrot_2_bitcoin", "zwrot_3_zielony_mlot"]
 ALFA_TESTU = 0.05
+# Etapy plansz formacji: osobny plik pod każde zdanie skryptu.
+ETAPY = {"a": "rysunek", "b": "wszystkie", "c": "po_trendzie", "d": "ropa"}
+# Formacje z dodatkowym etapem „d” (pulsująca kropka): formacja → (rynek, interwał).
+PODSWIETL = {"Hammer": ("Brent", "1h")}
 
 
 def pl(x: float, dz: int = 2) -> str:
@@ -108,8 +112,11 @@ class ScenaFormacji:
         txt, kol = OBIETNICA.get(kierunek, ("", P.WHITE))
         fig.text(0.04, 0.835, txt + ("  ·  KOLORY JAK NA PLANSZY" if plansza else ""), ha="left",
                  va="center", color=kol, **body_kw(24))
-        T._swiece(fig, [0.07, 0.24, 0.19, 0.48], name)
-        self.werdykt = fig.text(0.165, 0.14, "", ha="center", va="center", color=DIM, **head_kw(46))
+        T._swiece(fig, [0.04, 0.24, 0.17, 0.48], name)
+        self.strzalka = fig.text(0.245, 0.48, "▲" if kierunek == "w górę" else "▼", ha="center",
+                                 va="center", color=kol, fontsize=64, fontfamily=P._body_font())
+        self.podswietl = None
+        self.werdykt = fig.text(0.14, 0.14, "", ha="center", va="center", color=DIM, **head_kw(46))
         self.wynik = wynik
 
         self.kropki = []        # (kolejność, Circle, kolor docelowy)
@@ -131,7 +138,8 @@ class ScenaFormacji:
                     w = r["wynik"].iloc[0] if len(r) else "brak wniosku"
                     licz[w] = licz.get(w, 0) + 1
                     c = kolko(fig, x0 + j * cw, y, 0.019, DIM)
-                    self.kropki.append((i * len(RYNKI) + j, c, KOLOR_WYNIKU.get(w, DIM)))
+                    self.kropki.append((i * len(RYNKI) + j, c, KOLOR_WYNIKU.get(w, DIM), x0 == x0s[1],
+                                        asset, tf))
             self.liczniki.append(fig.text(
                 x0 + 2 * cw, 0.13,
                 f"zgodnie {licz['zgodnie z planszą']}  ·  odwrotnie {licz['odwrotnie niż plansza']}\n"
@@ -144,18 +152,43 @@ class ScenaFormacji:
             kolko(fig, x, 0.06, 0.008, kol)
             fig.text(x + 0.014, 0.06, tekst, ha="left", va="center", color=P.GRAY, **body_kw(16))
 
-    def stan(self, t: float, zapal: float) -> None:
+    def stan(self, t: float, zapal: float, etap: str = "") -> None:
+        """etap "": wszystko naraz. "a": sam rysunek i obietnica (strzałka). "b": zapala się
+        siatka WSZYSTKIE. "c": siatka WSZYSTKIE gotowa, zapala się PO TRENDZIE i werdykt.
+        "d": stan końcowy + pulsujący pierścień na kropce self.podswietl (rynek, interwał)."""
         n = len(RYNKI) * len(INTERWALY)
-        for k, c, kol in self.kropki:
-            a = ease((t - 0.3 - k * zapal / n) / 0.25)
+        t0 = 0.3
+        self.strzalka.set_alpha(ease((t - 0.3) / 0.5) if etap == "a" else 1.0)
+        self.strzalka.set_fontsize(64 * (0.6 + 0.4 * ease((t - 0.3) / 0.5)) if etap == "a" else 64)
+        for k, c, kol, prawa, asset, tf in self.kropki:
+            if etap == "a" or (etap == "b" and prawa):
+                a = 0.0
+            elif (etap == "c" and not prawa) or etap == "d":
+                a = 1.0
+            else:
+                a = ease((t - t0 - k * zapal / n) / 0.25)
             c.set_facecolor(_mix(DIM, kol, a) if kol != DIM else DIM)
             r = 0.019 * (1 + 0.25 * np.sin(np.pi * a))
+            if etap == "d" and self.podswietl == (asset, tf):
+                r = 0.019 * (1 + 0.18 * (0.5 - 0.5 * np.cos(2 * np.pi * max(t - 0.3, 0) / 0.9)))
+                c.set_edgecolor(P.WHITE)
+                c.set_linewidth(4)
             c.width, c.height = 2 * r, 2 * r * ASPEKT
-        t_l = 0.3 + zapal
-        for tx in self.liczniki:
-            tx.set_alpha(ease((t - t_l) / 0.4))
+        t_l = t0 + zapal
+        for g, tx in enumerate(self.liczniki):
+            if etap == "a" or (etap == "b" and g == 1):
+                tx.set_alpha(0)
+            elif (etap == "c" and g == 0) or etap == "d":
+                tx.set_alpha(1)
+            else:
+                tx.set_alpha(ease((t - t_l) / 0.4))
         if self.wynik is not None:
-            a = ease((t - t_l - 0.3) / 0.4)
+            if etap in ("a", "b"):
+                a = 0.0
+            elif etap == "d":
+                a = 1.0
+            else:
+                a = ease((t - t_l - 0.3) / 0.4)
             self.werdykt.set_text(self.wynik.werdykt)
             self.werdykt.set_fontsize(34 if "\n" in self.wynik.werdykt else 46)
             self.werdykt.set_color(_mix(P.BLACK, self.wynik.kolor, a))
@@ -269,22 +302,111 @@ class ScenaLicznik:
                                 else "formacja odróżnia się od przypadku",
                                 ha="center", va="center", color=P.GRAY, **body_kw(34))
 
-    def dlugosc(self) -> float:
-        return 4.2 if not self.korekta else 2.6
+    def dlugosc(self, etap: str = "") -> float:
+        if self.korekta:
+            return 2.6
+        return {"": 4.2, "a": 1.4, "b": 1.0, "c": 1.0, "d": 1.0}[etap]
 
-    def stan(self, t: float) -> None:
-        if not self.korekta:
-            a = ease((t - 0.2) / 1.0)
-            self.duza.set_text(f"{int(round(self.n * a))}")
-            for k, ((tx, op), val) in enumerate(zip(self.trzy, (self.z, self.o, self.p))):
-                b = ease((t - 1.6 - 0.7 * k) / 0.6)
-                tx.set_text(("≈ " if k == 2 else "") + f"{int(round(val * b))}" if b > 0 else "")
-                op.set_alpha(b)
-        else:
+    def stan(self, t: float, etap: str = "") -> None:
+        """etap "": wszystko po kolei. "a": sama liczba testów. "b"/"c"/"d": poprzednie liczby stoją,
+        dochodzi zgodnie / odwrotnie / przypadek."""
+        if self.korekta:
             a = ease((t - 0.6) / 0.6)
             self.duza.set_text(f"{self.h}")
             self.duza.set_alpha(a)
             self.pod.set_alpha(ease((t - 1.0) / 0.6))
+            return
+        a = ease((t - 0.2) / 1.0) if etap in ("", "a") else 1.0
+        self.duza.set_text(f"{int(round(self.n * a))}")
+        start = {"": None, "a": 99, "b": 0, "c": 1, "d": 2}[etap]
+        for k, ((tx, op), val) in enumerate(zip(self.trzy, (self.z, self.o, self.p))):
+            if start is None:
+                b = ease((t - 1.6 - 0.7 * k) / 0.6)
+            elif k < start:
+                b = 1.0
+            elif k == start:
+                b = ease((t - 0.2) / 0.6)
+            else:
+                b = 0.0
+            tx.set_text(("≈ " if k == 2 else "") + f"{int(round(val * b))}" if b > 0 else "")
+            op.set_alpha(b)
+
+
+class ScenaSlupki:
+    """Proste poziome słupki z podpisami, wjeżdżają po kolei (do zdań w zwrocie)."""
+
+    def __init__(self, tytul: str, podtytul: str, rzedy: list, lim: float, fmt, oś_zero=True, linia=None):
+        self.fig = fig = nowa_figura()
+        fig.text(0.04, 0.91, tytul, ha="left", va="center", color=P.WHITE, **head_kw(64))
+        fig.text(0.04, 0.835, podtytul, ha="left", va="center", color=P.GRAY, **body_kw(24))
+        self.ax = ax = fig.add_axes([0.42, 0.16, 0.50, 0.56], facecolor=P.BLACK)
+        ax.set_xlim(-lim if oś_zero else 0, lim)
+        ax.set_ylim(len(rzedy) - 0.5, -0.5)
+        ax.axis("off")
+        if oś_zero:
+            ax.axvline(0, color=P.GRAY, lw=1.4)
+        if linia is not None:
+            ax.axvline(linia, color=P.GRAY, lw=1.2, ls="--")
+        self.el = []
+        for i, (etyk, val, kol) in enumerate(rzedy):
+            bar = ax.barh(i, 0, height=0.5, color=kol)[0]
+            tx = ax.text(0, i, "", va="center", color=kol, **head_kw(36))
+            lab = fig.text(0.04, 0.72 - (i + 0.5) * 0.56 / len(rzedy), etyk, ha="left", va="center",
+                           color=P.WHITE, **head_kw(32))
+            self.el.append((val, bar, tx, lab, lim))
+        self.fmt = fmt
+
+    def dlugosc(self) -> float:
+        return 0.3 + 0.6 * len(self.el) + 0.6
+
+    def stan(self, t: float) -> None:
+        for i, (val, bar, tx, lab, lim) in enumerate(self.el):
+            a = ease((t - 0.3 - 0.6 * i) / 0.7)
+            bar.set_width(val * a)
+            lab.set_alpha(min(1, a * 2))
+            off = 0.02 * lim
+            tx.set_text(self.fmt(val) if a > 0 else "")
+            tx.set_alpha(min(1, a * 1.5))
+            tx.set_position((val * a + (off if val >= 0 else -off), i))
+            tx.set_ha("left" if val >= 0 else "right")
+
+
+class ScenaPrzypadek:
+    """Siatka 20 kropek jednej formacji (wariant po trendzie): ropa zielona, Bitcoin czerwony,
+    potem ropa szarzeje (zielony młot)."""
+
+    def __init__(self, s_zw: pd.DataFrame, s_pl: pd.DataFrame | None, name="Hammer", war="z_kontekstem"):
+        self.fig = fig = nowa_figura()
+        fig.text(0.04, 0.91, "MŁOT PO SPADKU · 20 KOMBINACJI", ha="left", va="center", color=P.WHITE, **head_kw(56))
+        self.pod = fig.text(0.04, 0.835, "", ha="left", va="center", color=P.GRAY, **body_kw(24))
+        cw, rh, x0 = 0.11, 0.14, 0.30
+        rows = s_zw[(s_zw["formacja"] == name) & (s_zw["wariant"] == war)]
+        self.kropki = []
+        for j, (_, rn) in enumerate(RYNKI):
+            fig.text(x0 + j * cw, 0.72, rn, ha="center", va="center", color=P.GRAY, **body_kw(20))
+        for i, (tf, tn) in enumerate(INTERWALY):
+            y = 0.60 - i * rh
+            fig.text(x0 - 0.07, y, tn, ha="right", va="center", color=P.GRAY, **body_kw(22))
+            for j, (asset, _) in enumerate(RYNKI):
+                r = rows[(rows["asset"] == asset) & (rows["timeframe"] == tf)]
+                w = r["wynik"].iloc[0] if len(r) else "brak wniosku"
+                kol = KOLOR_WYNIKU.get(w, DIM)
+                kol2 = kol
+                if s_pl is not None and kol == P.GREEN:
+                    r2 = s_pl[(s_pl["formacja"] == name) & (s_pl["wariant"] == war) & (s_pl["asset"] == asset)
+                              & (s_pl["timeframe"] == tf)]
+                    kol2 = KOLOR_WYNIKU.get(r2["wynik"].iloc[0], DIM) if len(r2) else DIM
+                self.kropki.append((kolko(fig, x0 + j * cw, y, 0.03, kol), kol, kol2))
+
+    def dlugosc(self) -> float:
+        return 3.0
+
+    def stan(self, t: float) -> None:
+        a = ease((t - 1.6) / 0.8)
+        self.pod.set_text("ropa: zgodnie z planszą · bitcoin: odwrotnie" if a < 0.5
+                          else "zielony młot, jak na planszy: na ropie efekt znika")
+        for c, kol, kol2 in self.kropki:
+            c.set_facecolor(_mix(kol, kol2, a) if kol != DIM else DIM)
 
 
 # ============================================================
@@ -340,13 +462,22 @@ def main():
                 werdykty = T.wczytaj(rank) if rank.exists() else {}
                 nazwy = [n for pair in T.RZEDY for n in pair]
                 for i, name in enumerate(nazwy, 1):
-                    sc = ScenaFormacji(summary, werdykty.get(name), name, args.plansza)
-                    zapisz(sc.fig, lambda t, sc=sc: sc.stan(t, args.zapal), sc.dlugosc(args.zapal),
-                           baza / ("wyniki_formacji" + sufiks) / nazwa_pliku(i, name), args.trzymaj, video)
+                    etapy = ["", "a", "b", "c"] + (["d"] if name in PODSWIETL else [])
+                    for etap in etapy:
+                        sc = ScenaFormacji(summary, werdykty.get(name), name, args.plansza)
+                        sc.podswietl = PODSWIETL.get(name)
+                        dl = 1.0 if etap == "a" else (2.0 if etap == "d" else sc.dlugosc(args.zapal))
+                        plik = nazwa_pliku(i, name) + (f"_{etap}_{ETAPY[etap]}" if etap else "")
+                        zapisz(sc.fig, lambda t, sc=sc, e=etap: sc.stan(t, args.zapal, e), dl,
+                               baza / ("wyniki_formacji" + sufiks) / plik, args.trzymaj, video)
             if summary is not None and "final" in co:
-                for korekta, plik in ((False, "final_licznik"), (True, "final_korekta")):
+                for korekta, etap, plik in ((False, "", "final_licznik"), (False, "a", "final_licznik_a_testy"),
+                                            (False, "b", "final_licznik_b_zgodnie"),
+                                            (False, "c", "final_licznik_c_odwrotnie"),
+                                            (False, "d", "final_licznik_d_przypadek"), (True, "", "final_korekta")):
                     sc = ScenaLicznik(summary, korekta)
-                    zapisz(sc.fig, sc.stan, sc.dlugosc(), baza / ("final" + sufiks) / plik, args.trzymaj, video)
+                    zapisz(sc.fig, lambda t, sc=sc, e=etap: sc.stan(t, e), sc.dlugosc(etap),
+                           baza / ("final" + sufiks) / plik, args.trzymaj, video)
         if "zwrot" in co:
             summaries = {"zwykly": czytaj("wyniki_event_study", "summary.csv"),
                          "plansza": czytaj("wyniki_event_study_plansza", "summary.csv")}
@@ -355,6 +486,52 @@ def main():
                 sc = ScenaZwrotu(rzedy)
                 zapisz(sc.fig, lambda t, sc=sc, k=k: sc.stan(t, k), 1.6,
                        baza / "zwrot" / ZWROT_PLIKI[k], args.trzymaj, video)
+            if rzedy:
+                r = rzedy[0]
+                koszt = koszt_zwrotu(summaries.get("zwykly"))
+                sceny = [
+                    ("zwrot_1a_w_gore", ScenaSlupki("ROPA 1H · MŁOT PO SPADKU", "jak często cena była wyżej po 10 świecach",
+                                                    [("PO MŁOCIE", r["up"], P.GREEN), ("LOSOWO", r["up_los"], P.GRAY)],
+                                                    100, lambda v: f"{v:.0f}%", oś_zero=False, linia=50)),
+                    ("zwrot_1b_koszty", ScenaSlupki("ROPA 1H · MŁOT PO SPADKU", "zmiana ceny po 10 świecach i koszt transakcji",
+                                                    [("PO MŁOCIE", r["f"], P.GREEN), ("KOSZTY", -koszt, P.RED),
+                                                     ("ZOSTAJE", r["f"] - koszt, P.GREEN if r["f"] > koszt else P.RED)],
+                                                    max(r["f"], koszt) * 1.6, lambda v: f"{pl(v)}%")),
+                ]
+                for plik, sc in sceny:
+                    zapisz(sc.fig, sc.stan, sc.dlugosc(), baza / "zwrot" / plik, args.trzymaj, video)
+                sc = ScenaMlotDziala()
+                zapisz(sc.fig, sc.stan, sc.dlugosc(), baza / "zwrot" / "zwrot_1c_mlot_dziala", args.trzymaj, video)
+            if summaries.get("zwykly") is not None:
+                sc = ScenaPrzypadek(summaries["zwykly"], summaries.get("plansza"))
+                zapisz(sc.fig, sc.stan, sc.dlugosc(), baza / "zwrot" / "zwrot_4_przypadek", args.trzymaj, video)
+
+
+def koszt_zwrotu(s: pd.DataFrame | None) -> float:
+    zrodlo, asset, tf, name, war, _ = ZWROT[0]
+    if s is None:
+        return 0.0
+    r = s[(s["asset"] == asset) & (s["timeframe"] == tf)]
+    return float(r["cost_roundtrip_pct"].iloc[0]) if len(r) else 0.0
+
+
+class ScenaMlotDziala:
+    """„Gdybym testował tylko ropę…” — napis MŁOT DZIAŁA i znak zapytania."""
+
+    def __init__(self):
+        self.fig = fig = nowa_figura()
+        T._swiece(fig, [0.12, 0.25, 0.22, 0.5], "Hammer")
+        self.a = fig.text(0.62, 0.55, "MŁOT DZIAŁA", ha="center", va="center", color=P.GREEN, **head_kw(130))
+        self.b = fig.text(0.62, 0.33, "tylko ropa, tylko 1h", ha="center", va="center", color=P.GRAY, **body_kw(36))
+        self.q = fig.text(0.93, 0.55, "?", ha="center", va="center", color=P.YELLOW, **head_kw(160))
+
+    def dlugosc(self) -> float:
+        return 2.2
+
+    def stan(self, t: float) -> None:
+        self.a.set_alpha(ease((t - 0.2) / 0.5))
+        self.b.set_alpha(ease((t - 0.8) / 0.5))
+        self.q.set_alpha(ease((t - 1.5) / 0.4))
 
 
 if __name__ == "__main__":

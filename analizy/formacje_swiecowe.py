@@ -12,15 +12,11 @@ import numpy as np
 import pandas as pd
 
 AVG_PERIOD = 10          # średni korpus / zakres z 10 świec przed świecą
-DOJI_FACTOR = 0.10       # „nie doji” w tweezer: korpus > 10% śr. zakresu (TA-Lib BodyDoji)
-VERY_SHORT_FACTOR = 0.10  # (dawny próg knotów świec pojedynczych, do 2026-12-27)
+DOJI_FACTOR = 0.10       # korpus doji ≤ 10% śr. zakresu (TA-Lib BodyDoji); tweezer: „nie doji”
+VERY_SHORT_FACTOR = 0.10  # knot doji „prawie zerowy” ≤ 10% śr. zakresu
 HAMMER_SHADOW = 2.0      # knot młota ≥ 2 × korpus
-# Świece pojedyncze (doji i młoty) — od 2026-12-27 progi liczone od wysokości
-# SAMEJ świecy (jak u Nisona), a nie od średniej z 10 świec. Między doji
-# (korpus ≤ 5%) a młotem (korpus 15–35%) jest przerwa, więc się nie mylą.
-SINGLE_DOJI_BODY = 0.05     # doji: korpus ≤ 5% wysokości świecy
-SINGLE_DOJI_SHADOW = 0.70   # doji: długi knot ≥ 70% wysokości
-SINGLE_DOJI_OTHER = 0.05    # doji: drugi knot ≤ 5% wysokości
+# Młoty — od 2026-12-27 progi liczone od wysokości SAMEJ świecy (jak u Nisona).
+# Doji od 2026-12-28 znowu jak w TA-Lib (progi od średniej z 10 świec).
 HAMMER_BODY_MIN = 0.15      # młot: korpus ≥ 15% wysokości
 HAMMER_BODY_MAX = 0.35      # młot: korpus ≤ 35% wysokości
 HAMMER_SHADOW_RANGE = 0.60  # młot: długi knot ≥ 60% wysokości (i ≥ 2 × korpus)
@@ -124,10 +120,12 @@ def detect_patterns(bars: pd.DataFrame, atr: np.ndarray, plansza: bool = False) 
     with np.errstate(invalid="ignore", divide="ignore"):
         big = ready & (rng > 0) & (rng >= SINGLE_MIN_RANGE * avg_rng)
         b, up, low = body / rng, upper / rng, lower / rng
-        doji1 = big & (b <= SINGLE_DOJI_BODY)
         hammer_body = big & (b >= HAMMER_BODY_MIN) & (b <= HAMMER_BODY_MAX)
-        out["Dragonfly Doji"] = doji1 & (low >= SINGLE_DOJI_SHADOW) & (up <= SINGLE_DOJI_OTHER)
-        out["Gravestone Doji"] = doji1 & (up >= SINGLE_DOJI_SHADOW) & (low <= SINGLE_DOJI_OTHER)
+        # Doji: z powrotem definicja wzorowana na TA-Lib (Kamil, 2026-12-28): ostra
+        # wersja dawała 3–7 wykryć na kombinację. Z młotem się nie nakładają: młot ma
+        # korpus ≥ 15% świecy ≥ średnia wysokość, czyli > 10% średniej wysokości.
+        out["Dragonfly Doji"] = doji & very_short_up & ~very_short_low
+        out["Gravestone Doji"] = doji & very_short_low & ~very_short_up
         out["Hammer"] = (hammer_body & (lower >= HAMMER_SHADOW * body)
                          & (low >= HAMMER_SHADOW_RANGE) & (up <= HAMMER_OTHER))
         out["Inverted Hammer"] = (hammer_body & (upper >= HAMMER_SHADOW * body)

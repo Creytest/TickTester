@@ -81,7 +81,9 @@ Uwaga: definicje 1–4 zmienione 2026-12-27 (sekcja „Zmiany” na dole).
    korpusu powyżej zamknięcia 1, 3 długa czerwona zamyka się poniżej
    połowy korpusu 1).
 9. **Bullish Engulfing**: świeca 1 czerwona, świeca 2 zielona,
-   open 2 ≤ close 1 i close 2 ≥ open 1, korpus 2 > korpus 1.
+   open 2 ≤ close 1 i close 2 ≥ open 1, korpus 2 > korpus 1,
+   a cała świeca 1 (z knotami) mieści się w zakresie świecy 2:
+   high 2 ≥ high 1 i low 2 ≤ low 1 (od 2026-12-28, patrz „Zmiany”).
 10. **Bearish Engulfing**: lustrzanie.
 11. **Three White Soldiers**: 3 zielone świece, każda długa, każda zamyka
     się wyżej od poprzedniej, open świec 2 i 3 w obrębie korpusu
@@ -194,3 +196,13 @@ Nowe definicje 1–4 (progi od wysokości samej świecy = high − low, jak u Ni
 Przerwa między doji (korpus do 5%) a młotem (od 15%) sprawia, że jedna świeca
 nie może być jednocześnie doji i młotem. Wersja „kolory jak na planszy” bierze
 te same nowe definicje + kolor. Formacje 2- i 3-świecowe bez zmian.
+
+### 2026-12-28: engulfing obejmuje całą pierwszą świecę
+
+Kamil w podglądzie HTML na złocie: wykrycia to „samo objęcie korpusu”,
+a pierwsza świeca ma się mieścić w drugiej. Na rynkach 24h świeca otwiera się
+prawie zawsze na zamknięciu poprzedniej, więc warunek na korpusach przepuszczał
+pary, w których knoty pierwszej wystają poza drugą. Dodany warunek:
+high 2 ≥ high 1 i low 2 ≤ low 1 (Bearish lustrzanie, ten sam warunek).
+Zmiana po pierwszych wynikach, jak przy doji i młotach.
+

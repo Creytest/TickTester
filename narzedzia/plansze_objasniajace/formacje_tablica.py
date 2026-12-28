@@ -23,7 +23,7 @@ Użycie:
     python narzedzia/plansze_objasniajace/formacje_tablica.py --csv sciezka/ranking.csv
 Opcje: --sekundy (zapalanie jednego rzędu, domyślnie 1,0), --trzymaj (stopklatka, domyślnie 2,0),
        --png (tylko PNG).
-Dane: wyniki/event_study_candles/ranking.csv (z --plansza: wyniki/event_study_candles_plansza/).
+Dane: nagrania/FormacjeSwiecowe/wyniki_event_study/ranking.csv (z --plansza: wyniki_event_study_plansza/).
 Wyniki (poza gitem): nagrania/FormacjeSwiecowe/tablica/
     tablica_formacji.mp4 + .png            (PNG = ostatnia klatka),
     tablica_formacji_plansza.mp4 + .png    (z --plansza).
@@ -263,8 +263,9 @@ def main():
     ap.add_argument("--wyjscie", type=Path, help="inny folder wyników (np. do podglądu)")
     args = ap.parse_args()
 
-    folder = "event_study_candles_plansza" if args.plansza else "event_study_candles"
-    csv = args.csv or ROOT / "wyniki" / folder / "ranking.csv"
+    # Ten sam folder, do którego zapisuje analizy/event_study_candles.py.
+    folder = "wyniki_event_study_plansza" if args.plansza else "wyniki_event_study"
+    csv = args.csv or folder_badania("FormacjeSwiecowe", folder) / "ranking.csv"
     if not csv.exists():
         sys.exit(f"Brak {csv} — najpierw uruchom analizy/event_study_candles.py"
                  + (" --plansza" if args.plansza else ""))

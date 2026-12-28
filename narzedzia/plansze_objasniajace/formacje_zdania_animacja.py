@@ -539,7 +539,7 @@ def scena_najazd(path: Path):
     from PIL import Image
     img = np.asarray(Image.open(path).convert("RGB"))
     fig = nowa_figura()
-    ax = fig.add_axes([0, 0, 1, 1])
+    ax = fig.add_axes([0, 0, 1, 1], facecolor=P.BLACK)
     ax.axis("off")
     ih, iw = img.shape[:2]
     ax.imshow(img, extent=(0, iw, ih, 0))
@@ -547,7 +547,7 @@ def scena_najazd(path: Path):
     vw, vh = 1920 / sk, 1080 / sk
 
     def stan(t):
-        z = 1 + 0.10 * ease(t / 4.0)
+        z = 1 + 0.12 * ease(t / 4.0)
         w, h = vw / z, vh / z
         cx, cy = iw / 2, ih / 2
         ax.set_xlim(cx - w / 2, cx + w / 2)

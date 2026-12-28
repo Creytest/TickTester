@@ -144,10 +144,13 @@ def detect_patterns(bars: pd.DataFrame, atr: np.ndarray, plansza: bool = False) 
                                  & (np.abs(l - l1) <= tol))
         out["Tweezer Top"] = (green1 & red & not_doji1 & not_doji
                               & (np.abs(h - h1) <= tol))
+        # Objęcie: korpus 2 zakrywa korpus 1, a cała świeca 1 (z knotami)
+        # mieści się w zakresie świecy 2 (Kamil, 2026-12-28).
+        whole_inside = (h >= h1) & (l <= l1)
         out["Bullish Engulfing"] = (red1 & green & (o <= c1) & (c >= o1)
-                                    & (body > body1))
+                                    & (body > body1) & whole_inside)
         out["Bearish Engulfing"] = (green1 & red & (o >= c1) & (c <= o1)
-                                    & (body > body1))
+                                    & (body > body1) & whole_inside)
 
     # 3 świece: [t-2, t-1, t]
     o2, c2 = _shift(o, 2), _shift(c, 2)

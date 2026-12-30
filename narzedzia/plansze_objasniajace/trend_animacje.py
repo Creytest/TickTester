@@ -3017,6 +3017,107 @@ def a_nastepny_rsi(D):
     return sc, update, 6.5
 
 
+def a_nastepny_swiece(D):
+    """Zapowiedź odcinka o formacjach świecowych: świece spadają, na dnie rodzi się młot (knot w dół,
+    powrót pod szczyt), a dalej dwie drogi (w górę / w dół) i znak zapytania. Bez wyniku odcinka."""
+    sc = Scena()
+    ax = sc.ax
+    sc.tekst(W / 2, 7.85, "NASTĘPNY ODCINEK", 34, GREY, "Inter", "semibold")
+    tytul = "FORMACJE ŚWIECOWE"
+    size = sc.dopasuj(tytul, 150, 13.6)
+    duzy = sc.tekst(W / 2, 6.05, tytul, size, alpha=0)
+    # świece ilustracyjne: trend spadkowy, na końcu młot (korpus ok. 20% wysokości, górny knot 2%, dolny 78%)
+    rng = np.random.default_rng(5)
+    n, X0, DX, BW = 18, 1.3, 0.45, 0.26
+    sw = []
+    c = 4.4
+    for i in range(n):
+        o = c + rng.normal(0, 0.04)
+        c = o - 0.14 + rng.normal(0, 0.13)
+        hi = max(o, c) + abs(rng.normal(0, 0.06)) + 0.02
+        lo = min(o, c) - abs(rng.normal(0, 0.06)) - 0.02
+        sw.append((X0 + i * DX, o, hi, lo, c))
+    xh = X0 + n * DX
+    H_ = sw[-1][4] + 0.02
+    o_h, c_h, lo_h = H_ - 0.24, H_ - 0.02, H_ - 1.1
+    elems = []
+    for x, o, hi, lo, cc in sw:
+        col = GREEN if cc >= o else RED
+        ax.plot([x, x], [lo, hi], color=col, lw=2.2, alpha=0, solid_capstyle="round", zorder=3)
+        ax.add_patch(Rectangle((x - BW / 2, min(o, cc)), BW, max(abs(cc - o), 0.03), color=col, lw=0, alpha=0,
+                               zorder=4))
+        elems.append((ax.lines[-1], ax.patches[-1]))
+    knot, = ax.plot([], [], lw=2.6, solid_capstyle="round", zorder=5)
+    korpus = Rectangle((xh - 0.16, o_h), 0.32, 0, lw=0, zorder=6, visible=False)
+    ax.add_patch(korpus)
+    yc = (H_ + lo_h) / 2
+    ring = Ellipse((xh, yc), 0.85, (H_ - lo_h) + 0.55, fc="none", ec=FG, lw=3, alpha=0, zorder=7)
+    ax.add_patch(ring)
+    etyk = sc.tekst(xh, H_ + 0.62, "MŁOT", 30, FG, "Inter", "semibold", alpha=0, zorder=7)
+    # dwie drogi po młocie: w górę i w dół, obie przerywane (nie wiadomo, którą pójdzie cena)
+    x_s, x_e = xh + 0.45, xh + 3.4
+    drogi = []
+    for dy, col in ((1.75, GREEN), (-1.05, RED)):
+        ln, = ax.plot([], [], color=col, lw=4, ls=(0, (2.2, 1.6)), solid_capstyle="round", dash_capstyle="round",
+                      zorder=5)
+        ang = np.arctan2(dy, x_e - x_s)
+        ux, uy = np.cos(ang), np.sin(ang)
+        tip = np.array([x_e, c_h + dy])
+        grot = Polygon([tip, tip - 0.38 * np.array([ux, uy]) + 0.17 * np.array([-uy, ux]),
+                        tip - 0.38 * np.array([ux, uy]) - 0.17 * np.array([-uy, ux])], closed=True, color=col,
+                       lw=0, alpha=0, zorder=6)
+        ax.add_patch(grot)
+        drogi.append((ln, grot, (x_s, c_h), tuple(tip - 0.3 * np.array([ux, uy]))))
+    pyt = sc.tekst(x_e + 1.05, c_h + 0.3, "?", 170, FG, alpha=0, zorder=7)
+    T_SW, T_MLOT, T_RING, T_DROGI, T_PYT = (0.6, 3.0), (3.0, 4.0), 4.0, (4.6, 5.0), 5.5
+
+    def update(t):
+        u = lin(t, 0.2, 0.5)
+        duzy.set_alpha(u)
+        duzy.set_fontsize(size * (1 + 0.2 * (1 - u) ** 2))
+        for i, (ln, body) in enumerate(elems):
+            a = gladko(t, T_SW[0] + (T_SW[1] - T_SW[0]) * i / n, T_SW[0] + (T_SW[1] - T_SW[0]) * (i + 1) / n)
+            ln.set_alpha(a)
+            body.set_alpha(a)
+        # młot się rodzi: cena spada do dołka, potem wraca pod szczyt i zamyka się nad otwarciem
+        p = lin(t, *T_MLOT)
+        if p <= 0:
+            knot.set_data([], [])
+            korpus.set_visible(False)
+        else:
+            if p < 0.5:
+                cur = o_h + (lo_h - o_h) * gladko(p, 0, 0.5)
+                dol = cur
+            else:
+                cur = lo_h + (c_h - lo_h) * gladko(p, 0.5, 1.0)
+                dol = lo_h
+            gora = H_ if p >= 0.9 else max(o_h, cur)
+            col = GREEN if cur >= o_h else RED
+            knot.set_color(col)
+            knot.set_data([xh, xh], [dol, gora])
+            korpus.set_visible(True)
+            korpus.set_color(col)
+            korpus.set_y(min(o_h, cur))
+            korpus.set_height(max(abs(cur - o_h), 0.03))
+        r = gladko(t, T_RING, T_RING + 0.35)
+        puls = np.sin(np.pi * lin(t, T_RING + 0.35, T_RING + 1.15))
+        ring.set_alpha(0.9 * r)
+        ring.set_linewidth(3 + 2.5 * puls)
+        etyk.set_alpha(r)
+        for k, (ln, grot, (xa, ya), (xb, yb)) in enumerate(drogi):
+            g = gladko(t, T_DROGI[0] + 0.3 * k, T_DROGI[1] + 0.3 * k)
+            if g > 0:
+                ln.set_data([xa, xa + (xb - xa) * g], [ya, ya + (yb - ya) * g])
+            else:
+                ln.set_data([], [])
+            grot.set_alpha(lin(g, 0.85, 1.0))
+        q = lin(t, T_PYT, T_PYT + 0.3)
+        pyt.set_alpha(q)
+        pyt.set_fontsize(170 * (1 + 0.25 * (1 - q) ** 2))
+
+    return sc, update, 8.5
+
+
 # ============================================================
 # EFEKTY POD SKRYPT 16.12: PODŚWIETLENIA, WYSZARZENIA, PODKREŚLENIA, PRZEKREŚLENIA, NAJAZDY
 # (nowe pliki obok starych; stare nazwy zostają bez zmian, bo leżą na timeline w DaVinci)
@@ -4593,6 +4694,7 @@ SCENY = [
     Anim("5_04_rady_razem", a_rady_razem, "5. Trzy rady na jednej planszy (na koniec segmentu albo zamiast trzech)"),
     Anim("6_01_pytanie", a_pytanie, "6. „…zapytaj: a ile zarobiłyby losowe wejścia?” (na rząd monet)", "", True),
     Anim("6_02_nastepny_rsi", a_nastepny_rsi, "6. „W następnym odcinku… RSI”"),
+    Anim("6_02a_nastepny_swiece", a_nastepny_swiece, "6. „W następnym odcinku biorę na warsztat formacje świecowe. Czy młot…?”: młot na dnie spadków, dwie drogi i znak zapytania (bez wyniku odcinka)"),
     # ---- efekty pod skrypt 16.12 (nowe pliki; starych nazw nie ruszamy) ----
     Anim("0_01_cytaty_najazd", najazd(a_cytaty, (0.5, 0.5)), "0. „Dzisiaj sprawdzam…”: wolny najazd na ostatnią "
          "klatkę 0_01_cytaty (A)"),

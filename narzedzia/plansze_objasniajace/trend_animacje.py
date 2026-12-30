@@ -1661,11 +1661,13 @@ def _wyscigi(mu, sig, a, n_dni, ile, gora, seed0=0):
 
 def a_shorty_pod_prad(D):
     """Ten sam wyścig do ±3,4% oglądany przez longa i shorta. Schody (średni wzrost złota)
-    przechylają wyścig w górę: long częściej trafia TP, short częściej SL (symulacja)."""
+    przechylają wyścig w górę: long częściej trafia TP, short częściej SL (symulacja).
+    44 wejścia: short 20 z 44 = 45,5% jak w tabeli TV (shorty na złocie), long 24 z 44 = 54,5%.
+    Długość klipu jak w pierwszej wersji (40 wejść), żeby plik podmienił się w DaVinci bez zmian na osi."""
     a_pct = _prog_zlota(D)
     a = a_pct / 100
-    MU, SIG, NDNI, ILE = 0.00044, 0.011, 90, 40
-    sciezki = _wyscigi(MU, SIG, a, NDNI, ILE, gora=22)
+    MU, SIG, NDNI, ILE = 0.00044, 0.011, 90, 44
+    sciezki = _wyscigi(MU, SIG, a, NDNI, ILE, gora=24)
     sc = Scena()
     ax = sc.ax
     X0, X1, YM = 2.2, 11.0, 4.45
@@ -1689,14 +1691,21 @@ def a_shorty_pod_prad(D):
     sch = Linia(ax, fx(dni), fy(MU * dni), color=YELLOW, lw=3, ls=(0, (6, 4)), zorder=3)
     stxt = sc.tekst(fx(NDNI) - 0.1, fy(MU * NDNI) - 0.35, "schody", 24, YELLOW, ha="right", alpha=0)
     linie = []
-    T0, ODST, TEMPO = 3.4, 0.19, 75.0
+    T0, TEMPO = 3.4, 75.0
+    koniec = lambda sc_, odst: max(T0 + odst * i + (len(p) - 1) / TEMPO for i, p in enumerate(sc_))  # noqa: E731
+    T_STARY = koniec(_wyscigi(MU, SIG, a, NDNI, 40, gora=22), 0.19)   # koniec ostatniej ścieżki w wersji z 40
+    lo_, hi_ = 0.0, 0.19                                                 # odstęp, przy którym 44 kończą się tak samo
+    for _ in range(50):
+        mid = (lo_ + hi_) / 2
+        lo_, hi_ = (mid, hi_) if koniec(sciezki, mid) < T_STARY else (lo_, mid)
+    ODST = lo_
     for i, p in enumerate(sciezki):
         kol = GREEN if p[-1] > 0 else RED
         lnk = Linia(ax, fx(np.arange(len(p))), fy(p), color=kol, lw=2.2, zorder=4)
         kr, = ax.plot([fx(len(p) - 1)], [fy(p[-1])], "o", ms=9, color=kol, mec=BG, mew=1.5, zorder=5, alpha=0)
         ts = T0 + ODST * i
         linie.append((lnk, kr, ts, ts + (len(p) - 1) / TEMPO, p[-1] > 0))
-    T_KON = max(l[3] for l in linie)
+    T_KON = T_STARY
     # liczniki
     PX0 = 12.3
     sc.tekst(PX0, 6.35, "LONG", 40, GREEN, ha="left")
@@ -1730,8 +1739,8 @@ def a_shorty_pod_prad(D):
         lt.set_text(f"trafia: {g} z {n}" if n else "")
         st.set_text(f"trafia: {n - g} z {n}" if n else "")
         b = gladko(t, T_KON + 0.3, T_KON + 0.7)
-        lp.set_text(proc0(100 * g / max(n, 1)))
-        sp.set_text(proc0(100 * (n - g) / max(n, 1)))
+        lp.set_text(f"{pl(100 * g / max(n, 1))}%")
+        sp.set_text(f"{pl(100 * (n - g) / max(n, 1))}%")
         lp.set_alpha(b)
         sp.set_alpha(b)
 
@@ -3471,6 +3480,106 @@ def a_tablica_strata(D):
     return sc, update, 5.0
 
 
+def a_trend_w_dol(D):
+    """„Gdyby trend istniał, działałby również w dół”: trend wzrostowy A-B-C z przebiciem B i ruchem dalej (✓),
+    potem jego lustrzane odbicie pod osią: ten sam trend w dół, ruch dalej w dół i czerwony krzyżyk
+    (shorty z trendem przegrywały, 45,5%). Schemat."""
+    sc = Scena()
+    ax = sc.ax
+    YM = H / 2
+    # punkty trendu nad osią (x, odległość od osi): A, B, C, przebicie B, ruch dalej
+    pts = np.array([(2.2, 0.9), (3.4, 0.45), (5.0, 2.1), (6.5, 1.15), (7.9, 2.1), (8.3, 2.35)])
+    grot_od, grot_do = np.array([8.3, 2.35]), np.array([10.6, 3.55])
+    DX = 1.8                                                     # cały rysunek na środek kadru
+    pts = np.column_stack([pts[:, 0] + DX, 0.6 + 0.85 * pts[:, 1]])   # A z dala od osi, strzałka w kadrze
+    grot_od, grot_do = np.array([grot_od[0] + DX, 0.6 + 0.85 * grot_od[1]]), \
+        np.array([grot_do[0] + DX, 0.6 + 0.85 * grot_do[1]])
+    litery = [("A", 1, -0.38), ("B", 2, 0.38), ("C", 3, -0.38)]
+    os_, = ax.plot([1.2, 14.8], [YM, YM], color=DIM, lw=2, ls=(0, (6, 5)), alpha=0, zorder=1)
+
+    def warstwa(kolor, lw=4.5, z=4):
+        e = dict(ln=Linia(ax, pts[:, 0], YM + pts[:, 1], color=kolor, lw=lw, zorder=z))
+        e["poz"], = ax.plot([], [], color=DIM, lw=2, ls=(0, (4, 4)), zorder=2)
+        e["dalej"], = ax.plot([], [], color=kolor, lw=lw, solid_capstyle="butt", zorder=z)
+        e["grot"] = Polygon(np.zeros((3, 2)), closed=True, color=kolor, lw=0, zorder=z, visible=False)
+        ax.add_patch(e["grot"])
+        e["lit"] = [sc.tekst(pts[i, 0], YM + pts[i, 1] + dy, s, 26, GREY, "Inter", "semibold", alpha=0)
+                    for s, i, dy in litery]
+        return e
+
+    def ustaw(e, s, u_dalej, kolor, alpha=1.0):
+        """s = +1: nad osią, −1: odbite pod osią; u_dalej: ile ruchu po przebiciu narysowane."""
+        fy = lambda d: YM + s * np.asarray(d)  # noqa: E731
+        e["ln"].ys = fy(pts[:, 1])
+        e["ln"].do(1.0)
+        e["ln"].ln.set_color(kolor)
+        e["ln"].ln.set_alpha(alpha)
+        e["poz"].set_data([pts[2, 0], pts[4, 0] + 0.5], [fy(pts[2, 1])] * 2)
+        e["poz"].set_alpha(0.8 * alpha)
+        for (s_, i, dy), tx in zip(litery, e["lit"]):
+            tx.set_y(fy(pts[i, 1] + dy))
+            tx.set_alpha(alpha)
+        _strzalka(e, fy, u_dalej, kolor, alpha)
+
+    def _strzalka(e, fy, u, kolor, alpha):
+        if u <= 0:
+            e["dalej"].set_data([], [])
+            e["grot"].set_visible(False)
+            return
+        p0 = np.array([grot_od[0], fy(grot_od[1])])
+        p1 = np.array([grot_do[0], fy(grot_do[1])])
+        k = p0 + (p1 - p0) * u
+        d = (p1 - p0) / np.linalg.norm(p1 - p0)
+        n = np.array([-d[1], d[0]])
+        e["dalej"].set_data([p0[0], k[0] - 0.3 * d[0]], [p0[1], k[1] - 0.3 * d[1]])
+        e["dalej"].set_color(kolor)
+        e["dalej"].set_alpha(alpha)
+        e["grot"].set_xy([k + 0.12 * d, k - 0.42 * d + 0.2 * n, k - 0.42 * d - 0.2 * n])
+        e["grot"].set_color(kolor)
+        e["grot"].set_alpha(alpha)
+        e["grot"].set_visible(True)
+
+    gora = warstwa(GREEN)
+    dol = warstwa(GREEN, z=5)
+    r_ = 0.42
+    xk, yk_g, yk_d = grot_do[0] + 1.1, YM + grot_do[1] - 0.25, YM - grot_do[1] + 0.25
+    ptaszek = _ptaszek(ax, xk - 0.45, yk_g - 0.45, 0.95, GREEN, lw=14)
+    krz = [ax.plot([], [], color=RED, lw=14, solid_capstyle="round", zorder=8)[0] for _ in range(2)]
+    T_RYS, T_DALEJ, T_PT, T_OS, T_FLIP, T_DALEJ2, T_KRZ = (0.2, 1.3), (1.3, 1.8), (1.8, 2.15), 2.2, (2.5, 3.4), \
+        (3.4, 3.9), (3.95, 4.35)
+
+    def update(t):
+        # trend w górę rysowany od A, potem ruch dalej i ptaszek
+        u = lin(t, *T_RYS)
+        gora["ln"].do(u)
+        for tx in gora["lit"]:
+            tx.set_alpha(0)
+        if t >= T_RYS[1]:
+            ustaw(gora, 1, gladko(t, *T_DALEJ), GREEN, 1 - 0.55 * gladko(t, *T_FLIP))
+        else:
+            gora["poz"].set_data([], [])
+            _strzalka(gora, lambda d: YM + np.asarray(d), 0, GREEN, 1)
+            for (s_, i, dy), tx in zip(litery, gora["lit"]):
+                tx.set_alpha(gladko(t, T_RYS[0] + (T_RYS[1] - T_RYS[0]) * i / 5, T_RYS[0] + (T_RYS[1] - T_RYS[0]) * i / 5 + 0.25))
+        ptaszek(lin(t, *T_PT))
+        ptaszek.ln.set_alpha(1 - 0.55 * gladko(t, *T_FLIP))
+        os_.set_alpha(0.9 * gladko(t, T_OS, T_OS + 0.3))
+        # lustro: kopia składa się przez oś i wychodzi pod nią na czerwono
+        if t >= T_FLIP[0]:
+            g = gladko(t, *T_FLIP)
+            s = 1 - 2 * g
+            ustaw(dol, s, 1.0 if s > 0 else gladko(t, *T_DALEJ2), GREEN if s > 0 else RED)
+        else:
+            ustaw(dol, 1, 0, GREEN, 0)
+            dol["ln"].ln.set_data([], [])
+        v = lin(t, *T_KRZ)
+        a1, a2 = min(v / 0.5, 1), max((v - 0.5) / 0.5, 0)
+        krz[0].set_data(([xk - r_, xk - r_ + 2 * r_ * a1], [yk_d + r_, yk_d + r_ - 2 * r_ * a1]) if a1 > 0 else ([], []))
+        krz[1].set_data(([xk + r_, xk + r_ - 2 * r_ * a2], [yk_d + r_, yk_d + r_ - 2 * r_ * a2]) if a2 > 0 else ([], []))
+
+    return sc, update, 5.5
+
+
 def a_tylko_w_gore(D):
     """„Ktoś powie: czyli trend działa, ale tylko w górę. Nie do końca.”: napis pisany jak 0_01_cytaty,
     na „Nie do końca” (ok. 3 s) przekreślony czerwoną kreską i wyszarzony."""
@@ -4743,7 +4852,7 @@ SCENY = [
     Anim("2_05_schody_dolary", a_schody_dolary, "2. „Nazywamy to efektem ruchomych schodów”: dolary w dołkach jadą "
          "w górę i wpadają do worka (ilustracja)"),
     Anim("2_06_shorty_pod_prad", a_shorty_pod_prad, "2. „Widać to też w drugą stronę…”: ten sam wyścig dla longa i "
-         "shorta, schody przechylają go w górę (symulacja)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+         "shorta, schody przechylają go w górę (symulacja, 44 wejścia: short 45,5% jak w TV)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
     Anim("3_01_jeden_dzien", a_jeden_dzien, "3. „Każda moneta to jeden prawdziwy dzień złota…”: jak powstaje dzień "
          "z monety (ilustracja)"),
     Anim("3_02_rzuty", a_rzuty, "3. Obok nagrania rzutów: 50 monet w kolejności rzutów, bez wykresu (nie zdradza "
@@ -4835,6 +4944,7 @@ SCENY = [
          "błysku i iskier. Początek klipu = 0:06,36 utworu"),
     Anim("2_06c_kulka_pod_prad_bez_blyskow", lambda D: a_schody_bit(D, kulka=True, efekty=False), "2. Jak 2_06b, "
          "ale bez błysku i iskier. Początek klipu = 0:06,36 utworu"),
+    Anim("2_06d_trend_w_dol_lustro", a_trend_w_dol, "2. „Gdyby trend istniał, działałby również w dół.”: trend A-B-C w górę z ptaszkiem, lustrzane odbicie pod osią w dół (2,5–3,4 s), czerwony krzyżyk (4 s)"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "

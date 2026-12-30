@@ -1128,6 +1128,98 @@ def a_sl_1do1(D):
     return sc, update, 7.5
 
 
+def a_powyzej_50(D):
+    """„Take profit i stop loss są więc tak samo daleko, a to oznacza, że każda skuteczność powyżej 50% daje
+    teoretycznie zysk”: po lewej TP i SL tej samej długości, po prawej wynik na transakcję w zależności od
+    skuteczności (2p − 1): linia przecina zero dokładnie w 50%, poniżej strata, powyżej zysk. Schemat."""
+    sc = Scena()
+    ax = sc.ax
+    # TP i SL: strzałki tej samej długości od linii wejścia
+    XA, YE, L = 2.3, 4.4, 2.0
+    ax.plot([XA - 0.85, XA + 0.85], [YE, YE], color=DIM, lw=3, solid_capstyle="round", zorder=2)
+    s_gora, = ax.plot([], [], color=GREEN, lw=6, solid_capstyle="butt", zorder=3)
+    s_dol, = ax.plot([], [], color=RED, lw=6, solid_capstyle="butt", zorder=3)
+    g_gora, = ax.plot([], [], "^", ms=24, color=GREEN, zorder=3)
+    g_dol, = ax.plot([], [], "v", ms=24, color=RED, zorder=3)
+    t_tp = sc.tekst(XA + 0.5, YE + L / 2, "TP", 40, GREEN, ha="left", alpha=0)
+    t_sl = sc.tekst(XA + 0.5, YE - L / 2, "SL", 40, RED, ha="left", alpha=0)
+    # wykres: wynik na transakcję = (2p − 1) × ruch; skala pionowa umowna
+    X0, X1, LO, HI, Y0, K = 5.6, 15.0, 35.0, 65.0, 4.4, 8.6
+    fx = lambda p: X0 + (X1 - X0) * (np.asarray(p) - LO) / (HI - LO)  # noqa: E731
+    fy = lambda p: Y0 + K * (2 * np.asarray(p) / 100 - 1)  # noqa: E731
+    osie = []
+    osie += ax.plot([X0, X1], [Y0, Y0], color=FG, lw=2, alpha=0, zorder=2)
+    osie.append(sc.tekst(X0 - 0.3, Y0, "0", 30, FG, "Inter", "semibold", ha="right", alpha=0))
+    YB = 1.15
+    osie += ax.plot([X0, X1], [YB, YB], color=DIM, lw=2.5, alpha=0)
+    ticks = {}
+    for p in (40, 50, 60):
+        osie += ax.plot([fx(p)] * 2, [YB - 0.09, YB + 0.09], color=DIM, lw=2.5, alpha=0)
+        ticks[p] = sc.tekst(fx(p), YB - 0.42, f"{p}%", 24, GREY, "Inter", alpha=0)
+        osie.append(ticks[p])
+    osie.append(sc.tekst(X1, YB + 0.42, "skuteczność", 22, GREY, "Inter", ha="right", alpha=0))
+    pion, = ax.plot([fx(50)] * 2, [YB + 0.15, fy(HI) + 0.3], color=FG, lw=2, ls=(0, (5, 5)), alpha=0, zorder=1)
+    ps = np.linspace(LO, HI, 241)
+    xs, ys = fx(ps), fy(ps)
+    segs = [np.array([[xs[i], ys[i]], [xs[i + 1], ys[i + 1]]]) for i in range(len(ps) - 1)]
+    kol = [GREEN if (ps[i] + ps[i + 1]) / 2 > 50 else RED for i in range(len(ps) - 1)]
+    lc = LineCollection([], linewidths=5, capstyle="round", zorder=4)
+    ax.add_collection(lc)
+    pola = []
+    for c_ in (RED, GREEN):
+        pole = Polygon(np.zeros((3, 2)), closed=True, color=c_, alpha=0.22, lw=0, zorder=1, visible=False)
+        ax.add_patch(pole)
+        pola.append(pole)
+
+    def wypelnij(p_do):
+        """Pole między linią a zerem od 35% do p_do: czerwone pod zerem, zielone nad."""
+        for pole, a_, b_ in ((pola[0], LO, min(p_do, 50.0)), (pola[1], 50.0, p_do)):
+            if b_ <= a_:
+                pole.set_visible(False)
+                continue
+            pp = np.linspace(a_, b_, 30)
+            pole.set_xy(np.column_stack([np.r_[fx(pp), fx(b_), fx(a_)], np.r_[fy(pp), Y0, Y0]]))
+            pole.set_visible(True)
+    kropka, = ax.plot([], [], "o", ms=22, mec=BG, mew=3, zorder=6)
+    t_str = sc.tekst(fx(40.5), Y0 - 0.55, "STRATA", 50, RED, alpha=0, zorder=5)
+    t_zysk = sc.tekst(fx(59.5), Y0 + 0.55, "ZYSK", 50, GREEN, alpha=0, zorder=5)
+    T_STRZ, T_OSIE, T_LIN = (0.3, 1.2), (1.5, 2.0), (2.2, 5.2)
+    t_50 = T_LIN[0] + (T_LIN[1] - T_LIN[0]) * (50 - LO) / (HI - LO)
+
+    def update(t):
+        v = gladko(t, *T_STRZ)
+        if v > 0:
+            for s_, g_, kier in ((s_gora, g_gora, 1), (s_dol, g_dol, -1)):
+                y_ = YE + kier * L * v
+                s_.set_data([XA, XA], [YE, y_ - kier * 0.15])
+                g_.set_data([XA], [y_ - kier * 0.12])
+        a = gladko(t, T_STRZ[1] - 0.3, T_STRZ[1] + 0.1)
+        t_tp.set_alpha(a)
+        t_sl.set_alpha(a)
+        o = gladko(t, *T_OSIE)
+        for e in osie:
+            e.set_alpha(o)
+        u = lin(t, *T_LIN)
+        k = int(len(segs) * u)
+        lc.set_segments(segs[:k])
+        lc.set_colors(kol[:k])
+        if u > 0:
+            p = LO + (HI - LO) * u
+            wypelnij(p)
+            kropka.set_data([fx(p)], [fy(p)])
+            kropka.set_color(GREEN if p > 50 else RED if p < 50 else FG)
+        else:
+            kropka.set_data([], [])
+        puls = np.sin(np.pi * lin(t, t_50, t_50 + 0.8))
+        pion.set_alpha(o * (0.35 + 0.5 * puls))
+        ticks[50].set_color(mix(GREY, FG, max(puls, gladko(t, t_50, t_50 + 0.3))))
+        ticks[50].set_fontsize(24 * (1 + 0.35 * puls))
+        t_str.set_alpha(gladko(t, T_LIN[0] + 0.6, T_LIN[0] + 1.0))
+        t_zysk.set_alpha(gladko(t, t_50 + 0.5, t_50 + 0.9))
+
+    return sc, update, 7.0
+
+
 # ============================================================
 # 2. JEST JEDEN PROBLEM
 # ============================================================
@@ -3123,7 +3215,7 @@ def a_nastepny_swiece(D):
 # (nowe pliki obok starych; stare nazwy zostają bez zmian, bo leżą na timeline w DaVinci)
 # ============================================================
 
-PYTANIA = ["Dlaczego rzut monetą pobił podręcznik?", "Czy trend w ogóle istnieje?"]
+PYTANIA = ["Dlaczego rzut monetą dorównał podręcznikowi?", "Czy trend w ogóle istnieje?"]
 
 
 def zaslon(sc: Scena, x, y, w, h, zorder=20):
@@ -3145,23 +3237,28 @@ def a_tytul_pytania(D, wariant: int = 0):
     dw = sc.tekst(x0 + w_tr + gap, y, ":", size, DIM, ha="left", va="baseline")
     x_mo = x0 + w_tr + w_dw + 2 * gap
     mo = sc.tekst(x_mo, y, "MONETA", size, FG, ha="left", va="baseline")
-    psize, ys = 52, [4.0, 2.55]
+    psize, nsize, ys = 52, 64, [4.0, 2.55]
     pyt = []
     with jezyk.surowo():
         qs = [jezyk.tr(q) for q in PYTANIA]
-        w_n = sc.szer("2.", 64)
+        w_n = sc.szer("2.", nsize)
         w_max = max(sc.szer(q, psize, "Inter", "semibold") for q in qs)
+        f = min(1.0, 14.2 / (w_max + w_n + 0.35))     # dłuższe pytanie: numer i tekst mniejsze, blok w kadrze
+        if f < 1:
+            psize, nsize = psize * f, nsize * f
+            w_n = sc.szer("2.", nsize)
+            w_max = max(sc.szer(q, psize, "Inter", "semibold") for q in qs)
     xq = W / 2 - (w_max + w_n + 0.35) / 2           # pytania wyrównane do lewej, blok na środku
     for i, (qq, yy) in enumerate(zip(qs, ys)):
         with jezyk.surowo():
             w_q = sc.szer(qq, psize, "Inter", "semibold")
-        nr = sc.tekst(xq, yy, f"{i + 1}.", 64, GREEN, ha="left", va="baseline", alpha=0)
+        nr = sc.tekst(xq, yy, f"{i + 1}.", nsize, GREEN, ha="left", va="baseline", alpha=0)
         tx = sc.tekst(xq + w_n + 0.35, yy, qq, psize, FG, "Inter", "semibold", ha="left", va="baseline", alpha=0)
         ln, = sc.ax.plot([], [], color=GREEN, lw=5, solid_capstyle="round")
         pyt.append(dict(nr=nr, tx=tx, ln=ln, x0=xq + w_n + 0.35, w=w_q, y=yy - 0.3))
     akt = {1: 0, 2: 1}.get(wariant)
     if wariant in (3, 4):
-        return _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant)
+        return _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant, nsize)
 
     def update(t):
         if wariant == 0:
@@ -3193,7 +3290,7 @@ def a_tytul_pytania(D, wariant: int = 0):
     return sc, update, 5.0 if wariant == 0 else 4.0
 
 
-def _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant):
+def _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant, nsize=64):
     """Start z ostatniej klatki 0_02a.
     wariant 3: tytuł i pytanie 2 znikają, pytanie 1 jedzie na środek i rośnie.
     wariant 4: start z końca wariantu 3; pytanie 1 przekreślone, znika, na środku zostaje pytanie 2."""
@@ -3211,7 +3308,7 @@ def _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant):
         x = x_nr + (x_cel - x_nr) * u
         y = p["y"] + 0.3 + (YC - p["y"] - 0.3) * u
         p["nr"].set_position((x, y))
-        p["nr"].set_fontsize(64 * k)
+        p["nr"].set_fontsize(nsize * k)
         p["tx"].set_position((x + (w_n + 0.35) * k, y))
         p["tx"].set_fontsize(psize * k)
         p["nr"].set_alpha(alpha)
@@ -4631,6 +4728,9 @@ SCENY = [
     Anim("1_03a_sl_1_do_1", a_sl_1do1, "1. „Jeśli cena zawróci o tę samą wartość… każda skuteczność powyżej 50%…”: "
          "cena spada do SL (2,6 s), strzałki TP i SL tej samej długości, RYZYKO DO ZYSKU 1 : 1 (4 s), "
          "„powyżej 50% = zysk” (5,2 s)", "próg z summary.csv (5 rynków), bez pliku 3,4%"),
+    Anim("1_03d_powyzej_50_zysk", a_powyzej_50, "1. „Take profit i stop loss są więc tak samo daleko… każda "
+         "skuteczność powyżej 50% daje teoretycznie zysk”: TP i SL tej samej długości, linia wyniku przecina zero "
+         "w 50% (ok. 3,7 s), STRATA / ZYSK"),
     Anim("1_03b_typowy_ruch", a_typowy_ruch, "1. „…typowy ruch z dwóch tygodni. Dla złota to 3,4 procent, dla SPX "
          "3,7 procent.”: dwie karty, liczby odliczane od zera", "prog_pct z summary.csv (5 rynków), bez pliku 3,4 i 3,7%"),
     Anim("2_01_longi_shorty", a_longi_shorty, "2. Zapas, gdyby raporty TV zawiodły: longi i shorty z badania",
@@ -4700,7 +4800,7 @@ SCENY = [
          "klatkę 0_01_cytaty (A)"),
     Anim("0_01a_rozpiska_rozmyta", rozpiska_rozmyta, "0. „Na końcu dostaniesz też rozpiskę…”: 2 s rozmytej rozpiski "
          "przewijanej w dół", "nagrania/Trend/schody_shorty/rozpiska_schody_shorty.png (analizy/schody_shorty.py)"),
-    Anim("0_02a_tytul_pytania", lambda D: a_tytul_pytania(D, 0), "0. „Dlaczego rzut monetą pobił podręcznik? I czy "
+    Anim("0_02a_tytul_pytania", lambda D: a_tytul_pytania(D, 0), "0. „Dlaczego rzut monetą dorównał podręcznikowi? I czy "
          "trend w ogóle istnieje?”: TREND : MONETA, pod spodem dwa pytania po kolei"),
     Anim("0_02b_pytanie_1", lambda D: a_tytul_pytania(D, 1), "1. „Odpowiedzmy na pierwsze pytanie.”: pierwsze "
          "pytanie podkreślone, drugie wyszarzone"),

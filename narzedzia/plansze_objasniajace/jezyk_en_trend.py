@@ -22,7 +22,8 @@ DOKLADNE = {
     "TREND DZIAŁA": "THE TREND WORKS",
     "MONETA": "COIN",
     "najczęstsza rada w tradingu kontra rzut monetą": "the most common trading advice vs a coin toss",
-    "Dlaczego rzut monetą pobił podręcznik?": "Why did a coin toss beat the textbook?",
+    "Dlaczego rzut monetą dorównał podręcznikowi?": "Why did a coin toss match the textbook?",
+    "skuteczność": "win rate",
     "Czy trend w ogóle istnieje?": "Does the trend even exist?",
     # ───────── 1. trend z podręcznika ─────────
     "„Trend wykazuje silniejszą tendencję": "“A trend is more likely",

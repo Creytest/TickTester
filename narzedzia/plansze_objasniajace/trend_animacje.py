@@ -2380,6 +2380,77 @@ def tys(n: int) -> str:
     return f"{int(n):,}".replace(",", " ")
 
 
+def a_jedno_aktywo(D):
+    """„Jedno aktywo to wciąż za mało, żeby wyciągać wnioski. Dlatego robimy to samo na 46 rynkach: indeksach,
+    walutach, surowcach i obligacjach.”: samotny kafelek złota na środku, potem zjeżdża na swoje miejsce,
+    a wokół niego pojawiają się pozostałe rynki z badania, grupa po grupie (podpis grupy zapala się na jej nazwę)."""
+    zbadane = set(rynki_badania(D.sz())["rynek"])
+    grupy = [(g, [n for n in nazwy if n in zbadane]) for g, nazwy in ets.SZEROKI.items()]
+    grupy = [(g, n) for g, n in grupy if n]
+    if not any("Złoto" in n for _, n in grupy):
+        raise Brak("w summary.csv z --szeroki nie ma złota")
+    sc = Scena(dane=True)
+    ax = sc.ax
+    KOL, TW, TH, DXT, DYT = 8, 1.45, 0.6, 1.57, 0.72
+    GX0, GY0, PRZERWA = 3.45, 6.95, 0.28
+    kafle, etyk, y = [], [], GY0
+    for gi, (g, nazwy) in enumerate(grupy):
+        y_g = []
+        for k, nazwa in enumerate(nazwy):
+            r, c = divmod(k, KOL)
+            x, yy = GX0 + c * DXT, y - r * DYT
+            y_g.append(yy)
+            kafle.append(dict(nazwa=nazwa, gi=gi, x=x, y=yy))
+        etyk.append(sc.tekst(GX0 - TW / 2 - 0.3, (max(y_g) + min(y_g)) / 2, g.upper(), 26, GREY, "Inter", "semibold",
+                             ha="right", alpha=0))
+        y = min(y_g) - DYT - PRZERWA
+    for kf in kafle:
+        zloto = kf["nazwa"] == "Złoto"
+        kf["p"] = FancyBboxPatch((kf["x"] - TW / 2, kf["y"] - TH / 2), TW, TH, boxstyle="round,pad=0,rounding_size=0.08",
+                                 fc=PANEL, ec=YELLOW if zloto else DIM, lw=3 if zloto else 1.5, alpha=0, zorder=3)
+        ax.add_patch(kf["p"])
+        nazwa = kf["nazwa"].replace("Obligacje korporacyjne", "korp.").replace("Obligacje ", "").replace(" (futures)", " fut.")
+        nazwa = nazwa[:1].upper() + nazwa[1:]
+        s = sc.dopasuj(jezyk.tr(nazwa), 17, TW - 0.16, "Inter")
+        kf["t"] = sc.tekst(kf["x"], kf["y"], nazwa, s, FG if zloto else GREY, "Inter", "semibold" if zloto else "normal",
+                           alpha=0, zorder=4)
+        kf["s"] = s
+    zl = next(k for k in kafle if k["nazwa"] == "Złoto")
+    inne = [k for k in kafle if k is not zl]
+    # kolejność pojawiania się: grupa po grupie, w grupie od lewej
+    T_SOLO, T_ZJAZD, T_SIATKA, T_GRUPY = 0.2, (2.3, 3.0), (2.9, 4.4), [4.5, 5.0, 5.5, 6.0]
+    SKALA = 3.2
+
+    def update(t):
+        # złoto: samo, duże na środku, potem zjeżdża do swojej grupy
+        a = gladko(t, T_SOLO, T_SOLO + 0.4)
+        m = gladko(t, *T_ZJAZD)
+        k_ = SKALA + (1 - SKALA) * m
+        cx = W / 2 + (zl["x"] - W / 2) * m
+        cy = H / 2 + (zl["y"] - H / 2) * m
+        zl["p"].set_bounds(cx - TW * k_ / 2, cy - TH * k_ / 2, TW * k_, TH * k_)
+        zl["p"].set_alpha(a)
+        zl["t"].set_position((cx, cy))
+        zl["t"].set_fontsize(zl["s"] * k_)
+        zl["t"].set_alpha(a)
+        for i, kf in enumerate(inne):
+            t0 = T_SIATKA[0] + (T_SIATKA[1] - T_SIATKA[0]) * i / max(len(inne) - 1, 1)
+            u = gladko(t, t0, t0 + 0.25)
+            kf["p"].set_alpha(u)
+            kf["t"].set_alpha(u)
+            kf["p"].set_y(kf["y"] - TH / 2 - 0.15 * (1 - u))
+            kf["t"].set_y(kf["y"] - 0.15 * (1 - u))
+        for gi, (e, tg) in enumerate(zip(etyk, T_GRUPY[:len(etyk)])):
+            e.set_alpha(gladko(t, T_SIATKA[0] + 0.3 * gi, T_SIATKA[0] + 0.3 * gi + 0.4))
+            puls = np.sin(np.pi * lin(t, tg, tg + 0.6))
+            e.set_color(mix(GREY, FG, max(puls, 0.0) if t < tg + 0.6 else 0.35))
+            for kf in kafle:
+                if kf["gi"] == gi and kf is not zl:
+                    kf["p"].set_edgecolor(mix(DIM, FG, 0.8 * puls))
+
+    return sc, update, 7.5
+
+
 def a_licznik(D):
     """Wejście w szeroki test, pod drop: 46 rynków × 1000 wykresów z monety, lata, licznik do 46 000."""
     sz = D.sz()
@@ -4998,6 +5069,7 @@ SCENY = [
          "moneta 1, 2, 3, potem 1000 wykresów z monety z licznikiem i ich średnia, klamra „N LAT” pod osią", "zamknięcia XAUUSD za okres badania (summary.csv, 5 rynków)"),
     Anim("3_06a_zostaja_schody", lambda D: a_us500_monety(D, koniec=True), "3. Zaraz po 3_06: 1000 wykresów z "
          "monety, złoto i ich średnia gasną (trend znika), zostają same schody", "jak 3_06"),
+    Anim("4_00b_jedno_aktywo", a_jedno_aktywo, "4. „Jedno aktywo to wciąż za mało… na 46 rynkach: indeksach, walutach, surowcach i obligacjach.”: samo złoto, potem wszystkie rynki z badania (ok. 3 s), grupy zapalają się po kolei od 4,5 s", "summary.csv z --szeroki (lista rynków)"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

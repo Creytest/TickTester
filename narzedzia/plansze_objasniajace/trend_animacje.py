@@ -3352,6 +3352,126 @@ def _pytania_solo(sc, tr, dw, mo, pyt, w_n, psize, wariant, nsize=64):
     return sc, update, 3.5 if wariant == 3 else 5.0
 
 
+def a_narzedzie_start(D):
+    """„Żeby to sprawdzić, potrzebujemy specjalistycznego narzędzia statystycznego:”: przesadnie poważny rysunek
+    techniczny urządzenia, które się uruchamia (obrys, wymiary, wskaźniki, kalibracja do 100%, GOTOWE).
+    Nie pokazuje monety: puenta jest w następnym ujęciu („rzutu monetą”)."""
+    sc = Scena()
+    ax = sc.ax
+    rng = np.random.default_rng(11)
+    siatka = []
+    for x in np.arange(0.5, W, 0.5):
+        siatka += ax.plot([x, x], [0, H], color=FG, lw=0.6, alpha=0, zorder=0)
+    for y in np.arange(0.5, H, 0.5):
+        siatka += ax.plot([0, W], [y, y], color=FG, lw=0.6, alpha=0, zorder=0)
+    naglowek = sc.tekst(W / 2, 7.45, "NARZĘDZIE STATYSTYCZNE", 30, GREY, "Inter", "semibold", alpha=0)
+    # obudowa: obrys rysowany jednym pociągnięciem w stałym tempie
+    BX0, BY0, BX1, BY1 = 4.4, 2.7, 11.6, 6.5
+    rog = np.array([(BX0, BY0), (BX1, BY0), (BX1, BY1), (BX0, BY1), (BX0, BY0)])
+    dl = np.r_[0, np.cumsum(np.hypot(*np.diff(rog, axis=0).T))]
+    s_ = np.linspace(0, dl[-1], 240)
+    obrys = Linia(ax, np.interp(s_, dl, rog[:, 0]), np.interp(s_, dl, rog[:, 1]), color=FG, lw=3, zorder=3)
+    detale = []
+    # ekran z przebiegiem
+    EX0, EY0, EX1, EY1 = 4.9, 4.55, 8.3, 6.05
+    detale += ax.plot([EX0, EX1, EX1, EX0, EX0], [EY0, EY0, EY1, EY1, EY0], color=FG, lw=2, alpha=0, zorder=3)
+    przebieg, = ax.plot([], [], color=GREEN, lw=2, alpha=0, zorder=4)
+    szum = np.cumsum(rng.normal(0, 0.12, 400))
+    szum = (szum - np.convolve(szum, np.ones(25) / 25, mode="same")) * 1.6
+    # dwa wskaźniki z igłami
+    tarcze = []
+    for cx in (9.35, 10.75):
+        e = Ellipse((cx, 5.3), 1.0, 1.0, fc="none", ec=FG, lw=2, alpha=0, zorder=3)
+        ax.add_patch(e)
+        kreski = [ax.plot([cx + 0.38 * np.cos(a_), cx + 0.47 * np.cos(a_)],
+                          [5.3 + 0.38 * np.sin(a_), 5.3 + 0.47 * np.sin(a_)], color=GREY, lw=1.5, alpha=0)[0]
+                  for a_ in np.linspace(np.pi * 0.95, np.pi * 0.05, 7)]
+        igla, = ax.plot([], [], color=YELLOW, lw=2.5, solid_capstyle="round", zorder=4)
+        tarcze.append((cx, e, kreski, igla, rng.uniform(0, 6), rng.uniform(0.35, 0.65)))
+    # diody i pokrętła
+    diody = [ax.plot([5.2 + 0.42 * i], [3.35], "o", ms=13, color=DIM, alpha=0, zorder=4)[0] for i in range(6)]
+    pokretla = []
+    for cx in (9.0, 10.0, 11.0):
+        p = Ellipse((cx, 3.5), 0.42, 0.42, fc=PANEL, ec=FG, lw=1.8, alpha=0, zorder=3)
+        ax.add_patch(p)
+        pokretla.append(p)
+    linia_d, = ax.plot([4.9, 8.3], [4.05, 4.05], color=DIM, lw=1.5, alpha=0, zorder=3)
+    detale.append(linia_d)
+    # wymiary (linie wymiarowe jak na rysunku technicznym)
+    wym = []
+    for (x0, y0, x1, y1, txt, rot) in [(BX0, 2.15, BX1, 2.15, "420", 0), (12.15, BY0, 12.15, BY1, "230", 90)]:
+        wym.append(dict(ln=ax.plot([], [], color=GREY, lw=1.5, zorder=2)[0], p0=(x0, y0), p1=(x1, y1),
+                        tx=sc.tekst((x0 + x1) / 2 + (0.28 if rot else 0), (y0 + y1) / 2 + (0 if rot else 0.25), txt,
+                                    18, GREY, "Inter", alpha=0, rotation=rot)))
+        if rot:
+            wym[-1]["konce"] = [ax.plot([BX1 + 0.1, 12.3], [y_, y_], color=GREY, lw=1, alpha=0)[0] for y_ in (y0, y1)]
+        else:
+            wym[-1]["konce"] = [ax.plot([x_, x_], [BY0 - 0.1, 2.0], color=GREY, lw=1, alpha=0)[0] for x_ in (x0, x1)]
+    # kalibracja
+    KX0, KX1, KY = 4.4, 11.6, 1.32
+    kal_tx = sc.tekst(KX0, KY + 0.42, "KALIBRACJA", 20, GREY, "Inter", "semibold", ha="left", alpha=0)
+    kal_pct = sc.tekst(KX1, KY + 0.42, "", 20, FG, "Inter", "semibold", ha="right", alpha=0)
+    kal_ramka = Rectangle((KX0, KY - 0.12), KX1 - KX0, 0.24, fc="none", ec=GREY, lw=1.5, alpha=0, zorder=3)
+    kal_pas = Rectangle((KX0, KY - 0.12), 0, 0.24, color=GREEN, lw=0, zorder=4)
+    ax.add_patch(kal_ramka)
+    ax.add_patch(kal_pas)
+    gotowe = Pieczatka(sc, W / 2, 0.62, "GOTOWE", GREEN, 24)
+    T_OBR, T_DET, T_WYM, T_KAL, T_GOT = (0.25, 1.25), (0.9, 1.4), (1.1, 1.7), (1.5, 3.4), 3.5
+
+    def update(t):
+        g = gladko(t, 0.0, 0.4)
+        for s in siatka:
+            s.set_alpha(0.05 * g)
+        naglowek.set_alpha(gladko(t, 0.1, 0.5))
+        obrys.do(lin(t, *T_OBR))
+        d = gladko(t, *T_DET)
+        for e in detale + [kal_ramka]:
+            e.set_alpha(d * 0.9)
+        for p in pokretla:
+            p.set_alpha(d)
+        kal_tx.set_alpha(d)
+        kal_pct.set_alpha(d)
+        # przebieg na ekranie przewija się w lewo
+        if d > 0:
+            k = int(t * 40) % 300
+            xs = np.linspace(EX0 + 0.1, EX1 - 0.1, 90)
+            amp = 0.25 + 0.4 * (1 - lin(t, T_KAL[1] - 0.6, T_KAL[1]))   # po kalibracji sygnał się uspokaja
+            przebieg.set_data(xs, (EY0 + EY1) / 2 + amp * szum[k:k + 90])
+            przebieg.set_alpha(d)
+        for cx, e, kreski, igla, faza, cel in tarcze:
+            e.set_alpha(d)
+            for kr in kreski:
+                kr.set_alpha(d)
+            # igła lata, a po kalibracji staje
+            spok = lin(t, T_KAL[0], T_KAL[1])
+            pos = cel + (1 - spok) * 0.45 * np.sin(7 * t + faza) * np.sin(3.1 * t + 2 * faza)
+            a_ = np.pi * (1 - np.clip(pos, 0.02, 0.98))
+            igla.set_data([cx, cx + 0.36 * np.cos(a_)], [5.3, 5.3 + 0.36 * np.sin(a_)]) if d > 0 else igla.set_data([], [])
+            igla.set_alpha(d)
+        for i, dd in enumerate(diody):
+            dd.set_alpha(d)
+            if t >= T_GOT:
+                dd.set_color(GREEN)
+            elif t >= T_KAL[0]:
+                dd.set_color(YELLOW if (int(t * 8) + 3 * i) % 5 == 0 else DIM)
+            else:
+                dd.set_color(DIM)
+        w_ = gladko(t, *T_WYM)
+        for wd in wym:
+            (x0, y0), (x1, y1) = wd["p0"], wd["p1"]
+            xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+            wd["ln"].set_data([xm - (xm - x0) * w_, xm + (x1 - xm) * w_], [ym - (ym - y0) * w_, ym + (y1 - ym) * w_])
+            wd["tx"].set_alpha(w_)
+            for kk in wd["konce"]:
+                kk.set_alpha(w_ * 0.8)
+        u = gladko(t, *T_KAL)
+        kal_pas.set_width((KX1 - KX0) * u)
+        kal_pct.set_text(f"{int(round(100 * u))}%" if d > 0 else "")
+        gotowe.pokaz(t, T_GOT)
+
+    return sc, update, 4.5
+
+
 def a_napis(tekst: str, font: str = TITLE_FONT, size: float = 110, kolor=FG, weight="normal"):
     """Słowo-klucz na ciemnym tle (wypełniacz C ze skryptu): wjazd z lekkim zmniejszeniem, potem stoi."""
     def scena(D):
@@ -4947,6 +5067,7 @@ SCENY = [
     Anim("2_06d_trend_w_dol_lustro", a_trend_w_dol, "2. „Gdyby trend istniał, działałby również w dół.”: trend A-B-C w górę z ptaszkiem, lustrzane odbicie pod osią w dół (2,5–3,4 s), czerwony krzyżyk (4 s)"),
     Anim("2_06a_trend_tylko_w_gore", a_tylko_w_gore, "2. „Ktoś powie: czyli trend działa, ale tylko w górę. Nie "
          "do końca.”: napis pisany literka po literce, na „Nie do końca” (ok. 3 s) przekreślony"),
+    Anim("3_00a_narzedzie_uruchamianie", a_narzedzie_start, "3. „Żeby to sprawdzić, potrzebujemy specjalistycznego narzędzia statystycznego:”: rysunek techniczny urządzenia, które się uruchamia, kalibracja do 100%, GOTOWE ok. 3,5 s (bez monety, cięcie na nagranie monety)"),
     Anim("3_00_narzedzie_statystyczne", a_napis("narzędzie statystyczne:", "Inter", 96), "3. „…potrzebujemy "
          "specjalistycznego narzędzia statystycznego…”: ciemny kadr z napisem (C)"),
     Anim("3_02a_quiz_najazd", najazd_quiz, "3. „Na wykresie z monety trendu już nie ma…”: wolny najazd na "

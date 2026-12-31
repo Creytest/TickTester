@@ -1922,8 +1922,19 @@ def a_pas(D, wariant: str = ""):
     stamp = Pieczatka(sc, x_st, 6.6, st, c_, 28)
     rgba = np.array(to_rgba(FG, 0.6))
     with jezyk.surowo():
-        w_band = sc.szer(band_txt.get_text(), 24, "Inter")
+        T_band = band_txt.get_text()
+        w_band = sc.szer(T_band, 24, "Inter")
+        # dwa podkreślenia (Kamil 31.12): najpierw „średnio 52,6%”, potem zakres „42,5–62,4%”
+        import re
+        liczby = list(re.finditer(r"\d+[.,]\d+", T_band))
+        i0 = T_band.rfind(" ", 0, T_band.rfind(" ", 0, liczby[0].start())) + 1   # słowo przed średnią
+        i1 = T_band.find("%", liczby[0].end()) + 1
+        i2, i3 = liczby[1].start(), T_band.find("%", liczby[2].end()) + 1
+        x_band0 = W / 2 - w_band / 2
+        odcinki = [(x_band0 + sc.szer(T_band[:a_], 24, "Inter"), x_band0 + sc.szer(T_band[:b_], 24, "Inter"))
+                   for a_, b_ in ((i0, i1), (i2, i3))]
     podkr, = ax.plot([], [], color=FG, lw=3, solid_capstyle="round", zorder=6)
+    podkr2, = ax.plot([], [], color=FG, lw=3, solid_capstyle="round", zorder=6)
 
     def update_zloto(t):
         # chmura i pas od początku; kropka złota na „A wynik?”, pas podkreślony na „Na wykresach z monety…”,
@@ -1931,9 +1942,9 @@ def a_pas(D, wariant: str = ""):
         update(INF, bez_zlota=True)
         puls = np.sin(np.pi * lin(t, 4.6, 5.8))
         band.set_alpha(0.25 + 0.2 * puls)
-        u = lin(t, 4.8, 5.4)
-        x0 = W / 2 - w_band / 2
-        podkr.set_data(([x0, x0 + w_band * u], [0.5, 0.5]) if u > 0 else ([], []))
+        for ln_, (xa, xb), (ta, tb) in ((podkr, odcinki[0], (4.8, 5.2)), (podkr2, odcinki[1], (6.0, 6.5))):
+            u = lin(t, ta, tb)
+            ln_.set_data(([xa, xa + (xb - xa) * u], [0.5, 0.5]) if u > 0 else ([], []))
         g = gladko(t, 0.8, 1.3)
         trend.set_data([xt, xt], [6.2, 6.2 - (6.2 - 1.55) * g]) if g > 0 else trend.set_data([], [])
         trend_txt.set_alpha(gladko(t, 1.3, 1.7))

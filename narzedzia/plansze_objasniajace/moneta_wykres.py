@@ -165,19 +165,26 @@ def plansza_jeden(df, ylim, litera, podpis=None):
     return fig
 
 
+SKALA_DWA = 0.8   # quiz i odpowiedź: cała treść zmniejszona wokół środka, z dala od krawędzi kadru (Kamil 31.12)
+
+
 def plansza_dwa(wykresy, ylim, tytul, podpisy=None, stopka=None):
+    S = SKALA_DWA
+    sx = lambda v: 0.5 + S * (v - 0.5)  # noqa: E731
     fig = nowa_figura()
-    fig.text(0.5, 0.92, tytul, color=FG, fontsize=58, fontfamily=TITLE_FONT, ha="center", va="center")
+    fig.text(0.5, sx(0.92), tytul, color=FG, fontsize=58 * S, fontfamily=TITLE_FONT, ha="center", va="center")
     for k, (litera, df) in enumerate(wykresy):
         x0 = 0.04 + k * 0.48
-        ax = fig.add_axes([x0, 0.12, 0.44, 0.66])
+        ax = fig.add_axes([sx(x0), sx(0.12), 0.44 * S, 0.66 * S])
         rysuj_swiece(ax, df, ylim)
-        fig.text(x0 + 0.22, 0.81, litera, color=FG, fontsize=54, fontfamily=TITLE_FONT, ha="center", va="center")
+        fig.text(sx(x0 + 0.22), sx(0.81), litera, color=FG, fontsize=54 * S, fontfamily=TITLE_FONT, ha="center",
+                 va="center")
         if podpisy:
             txt, col = podpisy[k]
-            fig.text(x0 + 0.22, 0.07, txt, color=col, fontsize=30, fontfamily=TITLE_FONT, ha="center", va="center")
+            fig.text(sx(x0 + 0.22), sx(0.07), txt, color=col, fontsize=30 * S, fontfamily=TITLE_FONT, ha="center",
+                     va="center")
     if stopka:
-        fig.text(0.5, 0.025, stopka, color=GREY, fontsize=18, ha="center", va="center")
+        fig.text(0.5, sx(0.0), stopka, color=GREY, fontsize=18, ha="center", va="center")
     return fig
 
 

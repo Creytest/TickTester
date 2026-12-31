@@ -196,6 +196,7 @@ DOKLADNE = {
     "A ILE ZAROBIŁYBY": "AND HOW MUCH WOULD",
     "LOSOWE WEJŚCIA?": "RANDOM ENTRIES MAKE?",
     "NASTĘPNY ODCINEK": "NEXT EPISODE",
+    "każda kropka to jeden zestaw wykresów z monety, po jednym na każdy rynek": "each dot is one set of coin charts, one for every market",
     "INDEKSY": "INDICES",
     "WALUTY": "CURRENCIES",
     "SUROWCE": "COMMODITIES",

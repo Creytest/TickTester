@@ -1865,19 +1865,31 @@ def a_rzuty_wykres(D):
 def a_pas(D, wariant: str = ""):
     """wariant "": całość. "chmura": tylko kropki i szary pas (bez złota), na „Na każdym z tych wykresów…”.
     "zloto": start od gotowej chmury z pasem, kropka złota, podkreślony pas i pieczątka werdyktu na „Remis.”."""
-    row = wiersz(D.s5(), ZLOTO_5)
+    razem = wariant == "razem"          # „Skuteczność trendu wynosi 51,2%…”: wynik wspólny wszystkich rynków
+    if razem:
+        sz = D.sz()
+        row = wiersz(sz, POOLED)
+        n_r = len(rynki_badania(sz))
+    else:
+        row = wiersz(D.s5(), ZLOTO_5)
     w = wynik(row)
     n = max(int(row["zdarzenia"]), 1)
     sc = Scena(dane=True)
     ax = sc.ax
-    sc.tekst(W / 2, 8.25, "1000 WYKRESÓW Z MONETY", 54)
-    sc.tekst(W / 2, 7.55, "każda kropka to jeden wykres: jak często cena szła dalej po potwierdzeniu trendu",
-             24, GREY, "Inter")
-    lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=35, min_hi=65, zapas=8)
+    if razem:
+        sc.tekst(W / 2, 8.25, f"{count_text(n_r, 'RYNEK', 'RYNKI', 'RYNKÓW')} RAZEM", 54)
+        sc.tekst(W / 2, 7.55, "każda kropka to jeden zestaw wykresów z monety, po jednym na każdy rynek",
+                 24, GREY, "Inter")
+        lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=45, min_hi=55, zapas=1)
+    else:
+        sc.tekst(W / 2, 8.25, "1000 WYKRESÓW Z MONETY", 54)
+        sc.tekst(W / 2, 7.55, "każda kropka to jeden wykres: jak często cena szła dalej po potwierdzeniu trendu",
+                 24, GREY, "Inter")
+        lo, hi = zakres_pct(w.dol, w.gora, w.wynik, min_lo=35, min_hi=65, zapas=8)
     X0, X1, YA = 1.0, 15.0, 1.7
     fx = lambda p: X0 + (X1 - X0) * (np.asarray(p) - lo) / (hi - lo)  # noqa: E731
     ax.plot([X0, X1], [YA, YA], color=DIM, lw=2.5)
-    for p in np.arange(lo, hi + 0.1, 5):
+    for p in np.arange(lo, hi + 0.1, 1 if razem else 5):
         ax.plot([fx(p)] * 2, [YA - 0.08, YA + 0.08], color=DIM, lw=2.5)
         sc.tekst(fx(p), YA - 0.36, f"{p:.0f}%", 18, GREY, "Inter")
     # Rozkład z pasa w badaniu (średnia i pas 95%), wyniki co 1/n jak prawdziwe procenty trafień.
@@ -1917,8 +1929,9 @@ def a_pas(D, wariant: str = ""):
     xt = float(fx(w.wynik))
     trend, = ax.plot([], [], color=KROPKA[w.stan], lw=4, zorder=5, solid_capstyle="round")
     trend_txt = sc.tekst(xt, 6.6, f"TREND: {pl(w.wynik)}%", 44, KROPKA[w.stan], alpha=0, zorder=6)
-    st, c_ = (WERDYKT if wariant == "zloto" else STEMPEL)[w.stan]
-    x_st = xt + sc.szer(f"TREND: {pl(w.wynik)}%", 44) / 2 + (0.65 + sc.szer(st, 28) / 2 if wariant == "zloto" else 1.25)
+    st, c_ = (WERDYKT if wariant in ("zloto", "razem") else STEMPEL)[w.stan]
+    x_st = xt + sc.szer(f"TREND: {pl(w.wynik)}%", 44) / 2 + (0.65 + sc.szer(st, 28) / 2 if wariant in ("zloto", "razem")
+                                                             else 1.25)
     stamp = Pieczatka(sc, x_st, 6.6, st, c_, 28)
     rgba = np.array(to_rgba(FG, 0.6))
     with jezyk.surowo():
@@ -1940,16 +1953,20 @@ def a_pas(D, wariant: str = ""):
         # chmura i pas od początku; kropka złota na „A wynik?”, pas podkreślony na „Na wykresach z monety…”,
         # złoto podświetlone na „Złoto mieści się w zakresie”, pieczątka na „Remis.”
         update(INF, bez_zlota=True)
-        puls = np.sin(np.pi * lin(t, 4.6, 5.8))
+        # razem: „Skuteczność trendu… 51,2%” (trend), „a monety średnio…” (2,4 s), „Zakres monety…” (3,9 s),
+        # „…trend się w nim mieści” (6,3 s), „Znowu remis.” (7,6 s)
+        T_ = dict(trend=0.4, puls=3.7, p1=2.4, p2=3.9, mig=6.3, stamp=7.6) if razem else \
+            dict(trend=0.8, puls=4.6, p1=4.8, p2=6.0, mig=9.2, stamp=11.0)
+        puls = np.sin(np.pi * lin(t, T_["puls"], T_["puls"] + 1.2))
         band.set_alpha(0.25 + 0.2 * puls)
-        for ln_, (xa, xb), (ta, tb) in ((podkr, odcinki[0], (4.8, 5.2)), (podkr2, odcinki[1], (6.0, 6.5))):
-            u = lin(t, ta, tb)
+        for ln_, (xa, xb), ta in ((podkr, odcinki[0], T_["p1"]), (podkr2, odcinki[1], T_["p2"])):
+            u = lin(t, ta, ta + 0.45)
             ln_.set_data(([xa, xa + (xb - xa) * u], [0.5, 0.5]) if u > 0 else ([], []))
-        g = gladko(t, 0.8, 1.3)
+        g = gladko(t, T_["trend"], T_["trend"] + 0.5)
         trend.set_data([xt, xt], [6.2, 6.2 - (6.2 - 1.55) * g]) if g > 0 else trend.set_data([], [])
-        trend_txt.set_alpha(gladko(t, 1.3, 1.7))
-        trend.set_linewidth(4 + 3 * np.sin(np.pi * lin(t, 9.2, 10.2)))
-        stamp.pokaz(t, 11.0)
+        trend_txt.set_alpha(gladko(t, T_["trend"] + 0.5, T_["trend"] + 0.9))
+        trend.set_linewidth(4 + 3 * np.sin(np.pi * lin(t, T_["mig"], T_["mig"] + 1.0)))
+        stamp.pokaz(t, T_["stamp"])
 
     def update(t, bez_zlota=False):
         u = np.clip((t - ts) / 0.45, 0, 1)
@@ -1977,6 +1994,8 @@ def a_pas(D, wariant: str = ""):
         return sc, lambda t: update(t, bez_zlota=True), 9.5
     if wariant == "zloto":
         return sc, update_zloto, 13.5
+    if razem:
+        return sc, update_zloto, 9.5
     return sc, update, 11.5
 
 
@@ -5070,6 +5089,7 @@ SCENY = [
     Anim("3_06a_zostaja_schody", lambda D: a_us500_monety(D, koniec=True), "3. Zaraz po 3_06: 1000 wykresów z "
          "monety, złoto i ich średnia gasną (trend znika), zostają same schody", "jak 3_06"),
     Anim("4_00b_jedno_aktywo", a_jedno_aktywo, "4. „Jedno aktywo to wciąż za mało… na 46 rynkach: indeksach, walutach, surowcach i obligacjach.”: samo złoto, potem wszystkie rynki z badania (ok. 3 s), grupy zapalają się po kolei od 4,5 s", "summary.csv z --szeroki (lista rynków)"),
+    Anim("4_00c_pas_razem", lambda D: a_pas(D, "razem"), "4. „Skuteczność trendu wynosi 51,2%, a monety średnio 50,6%. Zakres monety…”: chmura i pas wyniku wspólnego wszystkich rynków, trend 0,4 s, podkreślenie średniej 2,4 s, zakresu 3,9 s, REMIS 7,6 s", "summary.csv z --szeroki"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

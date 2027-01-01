@@ -4963,6 +4963,78 @@ def _tys(v: float) -> str:
     return f"{int(round(v)):,}".replace(",", " ")
 
 
+def a_schody_przeszlosc(D):
+    """„Trzeba tylko pamiętać, że schody opisują przeszłość. To, że rynek rósł przez lata, nie znaczy, że dalej
+    będzie rósł.”: cena jedzie po żółtych schodach do linii DZIŚ (PRZESZŁOŚĆ), za nią schody biegną dalej
+    tylko przerywaną linią ze znakiem „?”, a z punktu DZIŚ rozchodzą się trzy możliwe drogi: w górę, bokiem
+    i w dół (PRZYSZŁOŚĆ). Ilustracja, bez danych (przed 5_02b_nikkei_schody_przeszlosc)."""
+    sc = Scena()
+    ax = sc.ax
+    rng = np.random.default_rng(7)
+    X0, XD, X1, Y0 = 1.3, 9.6, 15.0, 1.5
+    KR, STOPNI = (XD - X0) / 6, 6
+    WYS = 0.6
+    # schody przeszłości i ich dalszy ciąg
+    def stopnie(k0, k1):
+        p = []
+        for k in range(k0, k1):
+            xa, xb, y = X0 + k * KR, X0 + (k + 1) * KR, Y0 + k * WYS
+            p += [(xa, y), (xa, y + WYS), (xb, y + WYS)] if k > 0 else [(xa, y + WYS), (xb, y + WYS)]
+        return np.array(p)
+    sp = stopnie(0, STOPNI)
+    sch = Linia(ax, sp[:, 0], sp[:, 1], color=YELLOW, lw=4, zorder=2)
+    sd = np.array([(XD, Y0 + STOPNI * WYS)] + [q for k in range(STOPNI, STOPNI + 3)
+                  for q in ((X0 + k * KR, Y0 + (k + 1) * WYS), (X0 + (k + 1) * KR, Y0 + (k + 1) * WYS))])
+    sd = sd[sd[:, 0] <= X1 + 0.01]
+    dalej, = ax.plot(sd[:, 0], sd[:, 1], color=YELLOW, lw=3, ls=(0, (4, 4)), alpha=0, zorder=2)
+    pyt = sc.tekst(sd[-1, 0] - 0.55, sd[-1, 1] + 0.85, "?", 80, YELLOW, alpha=0)
+    # cena: szum wokół schodów
+    n = 240
+    x = np.linspace(X0, XD, n)
+    trend = Y0 + 0.35 + (x - X0) / (XD - X0) * (STOPNI * WYS)
+    szum = np.cumsum(rng.normal(0, 0.09, n))
+    szum -= np.linspace(szum[0], szum[-1], n)
+    y = trend + szum
+    cena = Linia(ax, x, y, color=FG, lw=2.6, zorder=4)
+    yD = y[-1]
+    kropka, = ax.plot([], [], "o", ms=18, color=FG, mec=BG, mew=3, zorder=6)
+    # linia DZIŚ i podpisy
+    dzis, = ax.plot([XD, XD], [Y0 - 0.2, 7.9], color=GREY, lw=2, ls=(0, (6, 5)), alpha=0, zorder=1)
+    t_dzis = sc.tekst(XD, 8.3, "DZIŚ", 30, FG, alpha=0)
+    t_prz = sc.tekst((X0 + XD) / 2, Y0 - 0.55, "PRZESZŁOŚĆ", 34, YELLOW, alpha=0)
+    t_fut = sc.tekst((XD + X1) / 2, Y0 - 0.55, "PRZYSZŁOŚĆ", 34, GREY, alpha=0)
+    # trzy możliwe drogi
+    m = 120
+    xf = np.linspace(XD, X1, m)
+    u = (xf - XD) / (X1 - XD)
+    drogi = []
+    for kol, nach, s_ in ((GREEN, 1.8, 1), (GREY, 0.0, 2), (RED, -2.9, 3)):
+        sz = np.cumsum(rng.normal(0, 0.07, m))
+        sz -= sz[0]
+        sz -= u * sz[-1]
+        drogi.append(Linia(ax, xf, yD + nach * u + sz, color=kol, lw=2.6, zorder=3))
+    opis = sc.tekst(W / 2, 0.35, "ilustracja", 18, GREY, "Inter", alpha=0)
+    T_CENA, T_DZIS, T_DALEJ, T_DROGI = (0.2, 2.6), 2.6, 3.3, (4.0, 4.5, 5.0)
+
+    def update(t):
+        sch.do(gladko(t, 0.0, 2.6))
+        xe, ye = cena.do(lin(t, *T_CENA))
+        kropka.set_data(([xe], [ye]) if t >= T_CENA[0] else ([], []))
+        a = gladko(t, T_DZIS, T_DZIS + 0.4)
+        dzis.set_alpha(a)
+        t_dzis.set_alpha(a)
+        t_prz.set_alpha(gladko(t, 1.0, 1.5))
+        d = gladko(t, T_DALEJ, T_DALEJ + 0.5)
+        dalej.set_alpha(0.75 * d)
+        pyt.set_alpha(gladko(t, T_DALEJ + 0.4, T_DALEJ + 0.8))
+        t_fut.set_alpha(gladko(t, T_DALEJ, T_DALEJ + 0.5))
+        for dr, t0 in zip(drogi, T_DROGI):
+            dr.do(gladko(t, t0, t0 + 1.0))
+        opis.set_alpha(gladko(t, 0.5, 1.0))
+
+    return sc, update, 7.0
+
+
 def a_nikkei(D):
     """„Siła schodów opisuje przeszłość… Nikkei po 1989 roku spadał i stał w miejscu przez dekady, choć
     wcześniej rósł bardzo mocno.” Nikkei 225 od 1965 (skala logarytmiczna): do 1989 cena jedzie po
@@ -5308,6 +5380,7 @@ SCENY = [
          "rósł, short tylko dlatego, że trend jest spadkowy, to gra pod prąd. A long z trendem to głównie zarabianie "
          "na tym, że rynek i tak rósł.” Short stacza się, schody i tak go wywożą; long jedzie, TREND przekreślony, "
          "SCHODY (ilustracja)"),
+    Anim("5_02b0_schody_tylko_przeszlosc", a_schody_przeszlosc, "5. „Trzeba tylko pamiętać, że schody opisują przeszłość… nie znaczy, że dalej będzie rósł.”: cena po schodach do DZIŚ, dalej schody przerywane z „?” (3,3 s), trzy drogi: w górę, bokiem, w dół (4,0–6,0 s)"),
     Anim("5_02b_nikkei_schody_przeszlosc", a_nikkei, "5. Rada 2 (27.12): „…siła schodów opisuje przeszłość… Nikkei "
          "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
          "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),

@@ -2470,6 +2470,93 @@ def a_jedno_aktywo(D):
     return sc, update, 7.5
 
 
+def a_short_lepszy_powod(D):
+    """„Nie oznacza to, że shorty nie mają sensu. Potrzebujesz po prostu lepszego powodu niż sam trend spadkowy.
+    Czy jest wystarczająco dobry, sprawdzisz tak samo: porównaj swoje shorty z losowymi.”: SHORT z powodem
+    „trend spadkowy” (przekreślony), w jego miejsce „lepszy powód?”, potem test: pas losowych shortów i kropka
+    Twoich shortów, która musi wyjść ponad pas. Ilustracja, bez danych."""
+    sc = Scena()
+    ax = sc.ax
+    # część 1: short i powód
+    YS = 5.6
+    short = sc.tekst(W / 2 - 0.5, YS + 1.0, "SHORT", 110, RED, alpha=0)
+    x_str = W / 2 + sc.szer("SHORT", 110) / 2 + 0.1
+    strz, = ax.plot([], [], color=RED, lw=9, solid_capstyle="butt")
+    grot = Polygon(np.zeros((3, 2)), closed=True, color=RED, lw=0, visible=False)
+    ax.add_patch(grot)
+    pow1 = sc.tekst(W / 2, YS - 0.55, "powód: trend spadkowy", 40, FG, "Inter", "semibold", alpha=0)
+    with jezyk.surowo():
+        w1 = sc.szer(pow1.get_text(), 40, "Inter", "semibold")
+    kr, = ax.plot([], [], color=RED, lw=6, solid_capstyle="round", zorder=6)
+    pow2 = sc.tekst(W / 2, YS - 1.55, "lepszy powód?", 40, YELLOW, "Inter", "semibold", alpha=0)
+    # część 2: test na tle losowych shortów
+    X0, X1, YA, LO, HI = 2.0, 14.0, 2.0, 30.0, 70.0
+    fx = lambda p: X0 + (X1 - X0) * (p - LO) / (HI - LO)  # noqa: E731
+    os_ = ax.plot([X0, X1], [YA, YA], color=DIM, lw=2.5, alpha=0)
+    tick = []
+    for p in range(30, 71, 10):
+        tick += ax.plot([fx(p)] * 2, [YA - 0.08, YA + 0.08], color=DIM, lw=2.5, alpha=0)
+        tick.append(sc.tekst(fx(p), YA - 0.38, f"{p}%", 18, GREY, "Inter", alpha=0))
+    B_LO, B_HI = 41.0, 49.0
+    band = Rectangle((fx(B_LO), YA - 0.1), fx(B_HI) - fx(B_LO), 1.9, color=GREY, alpha=0, lw=0, zorder=1)
+    ax.add_patch(band)
+    band_t = sc.tekst((fx(B_LO) + fx(B_HI)) / 2, YA + 2.15, "losowe shorty", 26, GREY, "Inter", alpha=0)
+    kropka, = ax.plot([], [], "o", ms=26, color=YELLOW, mec=BG, mew=3, zorder=5)
+    kr_t = sc.tekst(0, YA + 1.0, "Twoje shorty", 26, YELLOW, "Inter", "semibold", alpha=0, zorder=5)
+    ptaszek = _ptaszek(ax, fx(60) + 1.7, YA + 0.15, 0.8, GREEN, lw=12)
+    opis = sc.tekst(W / 2, 0.55, "ilustracja", 18, GREY, "Inter", alpha=0)
+    T_SH, T_P1, T_KR, T_P2, T_UP, T_TEST, T_KROPKA, T_PT = 0.2, 0.9, 2.3, 3.1, 5.0, 5.3, (6.3, 8.0), 8.2
+
+    def update(t):
+        # część 1 jedzie w górę i blednie, gdy zaczyna się test
+        up = gladko(t, T_UP, T_UP + 0.6)
+        dy = 1.3 * up
+        a_sh = gladko(t, T_SH, T_SH + 0.35) * (1 - 0.55 * up)
+        short.set_alpha(a_sh)
+        short.set_y(YS + 1.0 + dy)
+        v = gladko(t, T_SH + 0.3, T_SH + 0.8)
+        if v > 0:
+            y0, y1 = YS + 1.55 + dy, YS + 1.55 + dy - 1.2 * v
+            strz.set_data([x_str + 0.35] * 2, [y0, y1 + 0.3])
+            grot.set_xy([(x_str + 0.35, y1 - 0.05), (x_str + 0.05, y1 + 0.4), (x_str + 0.65, y1 + 0.4)])
+            grot.set_visible(True)
+        strz.set_alpha(a_sh)
+        grot.set_alpha(a_sh)
+        a1 = gladko(t, T_P1, T_P1 + 0.4) * (1 - 0.55 * up)
+        pow1.set_alpha(a1)
+        pow1.set_y(YS - 0.55 + dy)
+        pow1.set_color(mix(FG, GREY, gladko(t, T_KR, T_KR + 0.4)))
+        u = lin(t, T_KR, T_KR + 0.4)
+        kr.set_data(([W / 2 - w1 / 2 - 0.1, W / 2 - w1 / 2 - 0.1 + (w1 + 0.2) * u], [YS - 0.52 + dy] * 2) if u > 0
+                    else ([], []))
+        kr.set_alpha(a1)
+        a2 = gladko(t, T_P2, T_P2 + 0.35) * (1 - 0.3 * up)
+        pow2.set_alpha(a2)
+        pow2.set_y(YS - 1.55 + dy * 0.9)
+        pow2.set_fontsize(40 * (1 + 0.3 * (1 - lin(t, T_P2, T_P2 + 0.3)) ** 2))
+        # część 2
+        o = gladko(t, T_TEST, T_TEST + 0.5)
+        for e in os_ + tick:
+            e.set_alpha(o)
+        opis.set_alpha(o)
+        band.set_alpha(0.3 * gladko(t, T_TEST + 0.3, T_TEST + 0.8))
+        band_t.set_alpha(gladko(t, T_TEST + 0.3, T_TEST + 0.8))
+        k = lin(t, *T_KROPKA)
+        if k > 0:
+            # kropka wpada w pas, chwilę w nim „waży się”, potem wychodzi ponad pas
+            p = 45 + 15 * gladko(k, 0.45, 1.0) + 1.5 * np.sin(14 * k) * (1 - gladko(k, 0.3, 0.5)) * (k < 0.5)
+            y = YA + 0.5 + 2.5 * (1 - gladko(k, 0, 0.25))
+            kropka.set_data([fx(p)], [y])
+            kr_t.set_position((fx(p), y + 0.55))
+            kr_t.set_alpha(gladko(k, 0.1, 0.3))
+        else:
+            kropka.set_data([], [])
+            kr_t.set_alpha(0)
+        ptaszek(lin(t, T_PT, T_PT + 0.35))
+
+    return sc, update, 10.0
+
+
 def a_licznik(D):
     """Wejście w szeroki test, pod drop: 46 rynków × 1000 wykresów z monety, lata, licznik do 46 000."""
     sz = D.sz()
@@ -5090,6 +5177,7 @@ SCENY = [
          "monety, złoto i ich średnia gasną (trend znika), zostają same schody", "jak 3_06"),
     Anim("4_00b_jedno_aktywo", a_jedno_aktywo, "4. „Jedno aktywo to wciąż za mało… na 46 rynkach: indeksach, walutach, surowcach i obligacjach.”: samo złoto, potem wszystkie rynki z badania (ok. 3 s), grupy zapalają się po kolei od 4,5 s", "summary.csv z --szeroki (lista rynków)"),
     Anim("4_00c_pas_razem", lambda D: a_pas(D, "razem"), "4. „Skuteczność trendu wynosi 51,2%, a monety średnio 50,6%. Zakres monety…”: chmura i pas wyniku wspólnego wszystkich rynków, trend 0,4 s, podkreślenie średniej 2,4 s, zakresu 3,9 s, REMIS 7,6 s", "summary.csv z --szeroki"),
+    Anim("5_02c_short_lepszy_powod", a_short_lepszy_powod, "5. „Nie oznacza to, że shorty nie mają sensu… porównaj swoje shorty z losowymi.”: SHORT, „powód: trend spadkowy” przekreślony (2,3 s), „lepszy powód?” (3,1 s), pas losowych shortów (5,3 s), Twoje shorty wychodzą ponad pas, ptaszek (8,2 s)"),
     Anim("4_00_licznik", a_licznik, "4. Na drop pod „robimy to samo na wszystkich aktywach”: liczba rynków × 1000 "
          "wykresów z monety, lata, licznik do sumy. Pierwsze uderzenie w 0,5 s, kolejne co 2 takty przy 115 BPM",
          "summary.csv z --szeroki"),

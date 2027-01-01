@@ -5035,6 +5035,107 @@ def a_schody_przeszlosc(D):
     return sc, update, 7.0
 
 
+def a_jeden_wykres(D):
+    """„Skoro na 46 rynkach i 35 latach danych reguła funduszy nie odróżniła się od monety, to na jednym wykresie
+    tym bardziej tego nie zobaczysz.”: siatka 46 wykresów, „REGUŁA = MONETA”, potem zostaje jeden wykres
+    (powiększony) i znak zapytania. Ilustracja, wykresy wymyślone."""
+    n = D.n_ts() or 46
+    rng = np.random.default_rng(11)
+    sc = Scena()
+    ax = sc.ax
+    KOL = 8
+    RZ = int(np.ceil(n / KOL))
+    TW, TH, GX, GY = 1.55, 0.92, 1.78, 1.1
+    Y0 = 6.75
+    m = 60
+    kafle, linie = [], []
+    for i in range(n):
+        c, r = i % KOL, i // KOL
+        w_rz = n - r * KOL if r == RZ - 1 else KOL
+        xc = W / 2 - (w_rz - 1) * GX / 2 + c * GX
+        yc = Y0 - r * GY
+        kafle.append(Rectangle((xc - TW / 2, yc - TH / 2), TW, TH, fc="#151A20", ec="#252B33", lw=1.2, alpha=0, zorder=1))
+        ax.add_patch(kafle[-1])
+        y = np.cumsum(rng.normal(0.02, 0.1, m))
+        y = (y - y.min()) / (np.ptp(y) + 1e-9)
+        xs = xc - TW / 2 + 0.1 + (TW - 0.2) * np.linspace(0, 1, m)
+        ys = yc - TH / 2 + 0.12 + (TH - 0.24) * y
+        linie.append(ax.plot(xs, ys, color=GREY, lw=1.4, alpha=0, zorder=2)[0])
+    naglowek = sc.tekst(W / 2, 8.2, f"{n} RYNKÓW · 35 LAT", 50, alpha=0)
+    tlo = Rectangle((W / 2 - 4.6, 3.55), 9.2, 1.5, fc=BG, ec=GREY, lw=2, alpha=0, zorder=5)
+    ax.add_patch(tlo)
+    rowna = sc.tekst(W / 2, 4.3, "REGUŁA = MONETA", 70, FG, alpha=0, zorder=6)
+    # jeden wykres na środku
+    M = 240
+    yb = np.cumsum(rng.normal(0.01, 0.1, M))
+    yb = (yb - yb.min()) / np.ptp(yb)
+    BX0, BX1, BY0, BY1 = 2.6, 13.4, 1.6, 6.9
+    duzy = Linia(ax, BX0 + (BX1 - BX0) * np.linspace(0, 1, M), BY0 + (BY1 - BY0) * yb, color=FG, lw=2.6, zorder=4)
+    rama = Rectangle((BX0 - 0.3, BY0 - 0.3), BX1 - BX0 + 0.6, BY1 - BY0 + 0.6, fc="none", ec="#252B33", lw=2,
+                     alpha=0, zorder=3)
+    ax.add_patch(rama)
+    jeden = sc.tekst(W / 2, 8.2, "1 WYKRES", 50, alpha=0)
+    pyt = sc.tekst(BX1 + 1.0, BY1 - 0.6, "?", 110, YELLOW, alpha=0, zorder=6)
+    opis = sc.tekst(W / 2, 0.3, "ilustracja", 18, GREY, "Inter", alpha=0)
+    T_SIATKA, T_ROWNA, T_ZNIK, T_DUZY, T_PYT = 0.0, 1.9, 3.6, 4.0, 5.6
+
+    def update(t):
+        z = 1 - gladko(t, T_ZNIK, T_ZNIK + 0.5)
+        for i, (k_, l_) in enumerate(zip(kafle, linie)):
+            a = gladko(t, T_SIATKA + 0.025 * i, T_SIATKA + 0.025 * i + 0.3) * z * (1 - 0.6 * gladko(t, T_ROWNA, T_ROWNA + 0.4))
+            k_.set_alpha(a)
+            l_.set_alpha(a)
+        naglowek.set_alpha(gladko(t, 0.2, 0.6) * z)
+        rowna.set_alpha(gladko(t, T_ROWNA, T_ROWNA + 0.4) * z)
+        tlo.set_alpha(0.92 * gladko(t, T_ROWNA, T_ROWNA + 0.4) * z)
+        rowna.set_fontsize(70 * (1 + 0.25 * (1 - lin(t, T_ROWNA, T_ROWNA + 0.3)) ** 2))
+        rama.set_alpha(gladko(t, T_DUZY, T_DUZY + 0.4))
+        jeden.set_alpha(gladko(t, T_DUZY, T_DUZY + 0.4))
+        duzy.do(lin(t, T_DUZY, T_DUZY + 1.5))
+        pyt.set_alpha(gladko(t, T_PYT, T_PYT + 0.3))
+        pyt.set_fontsize(110 * (1 + 0.3 * (1 - lin(t, T_PYT, T_PYT + 0.3)) ** 2))
+        opis.set_alpha(gladko(t, 0.5, 1.0))
+
+    return sc, update, 7.5
+
+
+def a_trzymanie_wiecej(D):
+    """„Zwykłe trzymanie longów dawało więcej.”: dwa słupki z tsmom_podsumowanie.csv, % rocznie:
+    reguła funduszy i zawsze long (ta sama wielkość pozycji). Słupek longów rośnie wyżej."""
+    ts = D.ts()
+    reg = float(ts_wiersz(ts, TS_REGULA)["zwrot_roczny_pct"])
+    lng = float(ts_wiersz(ts, TS_LONG)["zwrot_roczny_pct"])
+    sc = Scena(dane=True)
+    ax = sc.ax
+    Y0, YMAX = 1.6, 6.4
+    top = max(reg, lng, 1.0)
+    fy = lambda v: Y0 + (YMAX - Y0) * max(v, 0) / top  # noqa: E731
+    ax.plot([3.2, 12.8], [Y0, Y0], color=DIM, lw=2.5, zorder=1)
+    sc.tekst(W / 2, 8.2, "ZWROT ROCZNIE", 50)
+    BAR = 2.6
+    dane = [(5.6, reg, "reguła funduszy", GREY, 0.4), (10.4, lng, "zawsze long", GREEN, 1.6)]
+    el = []
+    for xc, v, nazwa, kol, t0 in dane:
+        r = Rectangle((xc - BAR / 2, Y0), BAR, 0, color=kol, lw=0, zorder=2)
+        ax.add_patch(r)
+        tv = sc.tekst(xc, Y0, "", 56, kol, alpha=0, zorder=3)
+        sc.tekst(xc, Y0 - 0.5, nazwa, 30, FG, "Inter", "semibold")
+        el.append((r, tv, v, t0))
+    opis = sc.tekst(W / 2, 0.5, "ta sama wielkość pozycji", 20, GREY, "Inter", alpha=0)
+
+    def update(t):
+        for r, tv, v, t0 in el:
+            u = gladko(t, t0, t0 + 1.2)
+            h = fy(v * u) - Y0
+            r.set_height(h)
+            tv.set_text(f"{pl(v * u)}%")
+            tv.set_y(Y0 + h + 0.45)
+            tv.set_alpha(gladko(t, t0, t0 + 0.3))
+        opis.set_alpha(gladko(t, 0.3, 0.8))
+
+    return sc, update, 5.5
+
+
 def a_nikkei(D):
     """„Siła schodów opisuje przeszłość… Nikkei po 1989 roku spadał i stał w miejscu przez dekady, choć
     wcześniej rósł bardzo mocno.” Nikkei 225 od 1965 (skala logarytmiczna): do 1989 cena jedzie po
@@ -5384,6 +5485,8 @@ SCENY = [
     Anim("5_02b_nikkei_schody_przeszlosc", a_nikkei, "5. Rada 2 (27.12): „…siła schodów opisuje przeszłość… Nikkei "
          "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
          "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),
+    Anim("5_03b_jeden_wykres", a_jeden_wykres, "5. „Skoro na 46 rynkach i 35 latach… na jednym wykresie tym bardziej tego nie zobaczysz.”: siatka rynków, „REGUŁA = MONETA” (1,9 s), zostaje jeden wykres i „?” (5,6 s)"),
+    Anim("5_03c_trzymanie_wiecej", a_trzymanie_wiecej, "5. „Zwykłe trzymanie longów dawało więcej.”: słupki % rocznie, reguła funduszy i zawsze long", "tsmom_podsumowanie.csv"),
     Anim("5_03a_trzymanie_spadki", a_trzymanie_spadki, "5. Rada 3 (27.12): „Tyle że trzymanie też ma swoją cenę: "
          "przesiedzisz całe spadki, a na CFD za każdą noc płacisz swap.” S&P 500 z czerwonymi spadkami >20% "
          "i kreskami swapu", "świece S&P 500 (yahoo:^GSPC)"),

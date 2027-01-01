@@ -196,6 +196,12 @@ DOKLADNE = {
     "A ILE ZAROBIŁYBY": "AND HOW MUCH WOULD",
     "LOSOWE WEJŚCIA?": "RANDOM ENTRIES MAKE?",
     "NASTĘPNY ODCINEK": "NEXT EPISODE",
+    "SWAP: OPŁATA ZA KAŻDĄ NOC": "SWAP: A FEE FOR EVERY NIGHT",
+    "long 10 000 $ na CFD S&P 500": "long $10,000 on an S&P 500 CFD",
+    "przykład: swap ok. 6,5% rocznie, stawka zależy od brokera": "example: swap about 6.5% a year, the rate depends on the broker",
+    "1 NOC": "1 NIGHT",
+    "1 ROK": "1 YEAR",
+    "10 LAT": "10 YEARS",
     "REGUŁA = MONETA": "RULE = COIN",
     "1 WYKRES": "1 CHART",
     "ZWROT ROCZNIE": "RETURN PER YEAR",
@@ -224,6 +230,9 @@ DOKLADNE = {
 _MIES = r"(\d{4}-\d{2}-\d{2})"
 
 WZORCE = [   # regex na cały napis (liczby już po angielsku: 3.4, 4,850)
+    (r"([\d,]+) noc(?:y)?", lambda m: f"{m[1]} {_l(m[1], 'night', 'nights')}"),
+    (r"([\d.]+)% pozycji", r"\1% of the position"),
+    (r"−([\d.,]+) \$", r"−$\1"),
     (r"(\d{4})–(\d{4}): siła schodów ([+−][\d.]+)", r"\1–\2: escalator strength \3"),
     (r"(\d+) (?:ROK|LATA|LAT)", lambda m: f"{m[1]} {_l(m[1], 'YEAR', 'YEARS')}"),
     (r"([\d,]+) WYKRES(?:Y|ÓW)? Z MONETY", lambda m: f"{m[1]} {_l(m[1], 'COIN CHART', 'COIN CHARTS')}"),

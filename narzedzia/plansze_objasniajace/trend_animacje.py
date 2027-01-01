@@ -5237,6 +5237,58 @@ def a_nikkei(D):
     return sc, update, T_KON
 
 
+def a_swap_ile(D):
+    """„…a na CFD za każdą noc płacisz swap.”: ile to jest. Przykład: long 10 000 $ na CFD S&P 500, swap ok.
+    6,5% rocznie (stopa procentowa + narzut brokera; stawka zależy od brokera). Licznik nocy i zapłaconego
+    swapu: 1 noc, 1 rok, 10 lat, z kreską za każdą noc i udziałem w wielkości pozycji. Ilustracja."""
+    POZYCJA, SWAP_ROCZNIE = 10_000, 6.5          # $, % rocznie
+    za_noc = POZYCJA * SWAP_ROCZNIE / 100 / 365
+    sc = Scena()
+    ax = sc.ax
+    sc.tekst(W / 2, 8.2, "SWAP: OPŁATA ZA KAŻDĄ NOC", 50)
+    sc.tekst(W / 2, 7.3, f"long {tys(POZYCJA)} $ na CFD S&P 500", 30, GREY, "Inter", "semibold")
+    t_okres = sc.tekst(4.3, 5.0, "", 80, FG, alpha=0)
+    t_noce = sc.tekst(4.3, 3.9, "", 30, GREY, "Inter", "semibold", alpha=0)
+    t_kw = sc.tekst(11.5, 5.0, "", 96, RED, alpha=0)
+    t_proc = sc.tekst(11.5, 3.9, "", 30, GREY, "Inter", "semibold", alpha=0)
+    # pasek nocy: 10 lat = 3650 kresek
+    X0, X1, YP = 1.5, 14.5, 2.35
+    N_MAX = 3650
+    noce = LineCollection([], colors=[RED], lw=1.0, alpha=0.9)
+    ax.add_collection(noce)
+    ramka, = ax.plot([X0, X1, X1, X0, X0], [YP - 0.3, YP - 0.3, YP + 0.3, YP + 0.3, YP - 0.3], color=DIM, lw=1.5, alpha=0)
+    opis = sc.tekst(W / 2, 0.9, f"przykład: swap ok. {pl(SWAP_ROCZNIE)}% rocznie, stawka zależy od brokera",
+                    20, GREY, "Inter", alpha=0)
+    # etapy: (start, koniec, noce od, noce do, napis)
+    ETAPY = [(0.6, 0.9, 0, 1, "1 NOC"), (2.4, 4.0, 1, 365, "1 ROK"), (5.2, 7.2, 365, N_MAX, "10 LAT")]
+
+    def update(t):
+        a = gladko(t, 0.6, 0.9)
+        for e in (t_okres, t_noce, t_kw, t_proc):
+            e.set_alpha(a)
+        ramka.set_alpha(a)
+        opis.set_alpha(gladko(t, 0.8, 1.3))
+        n, napis = 0, ETAPY[0][4]
+        for t0, t1, n0, n1, nap in ETAPY:
+            if t >= t0:
+                n = n0 + (n1 - n0) * gladko(t, t0, t1)
+                napis = nap
+        n = int(round(n))
+        t_okres.set_text(napis)
+        t_noce.set_text("" if n <= 1 else f"{tys(n)} nocy")
+        kw = n * za_noc
+        t_kw.set_text(f"−{pl(kw, 2)} $" if kw < 100 else f"−{tys(round(kw))} $")
+        pr = kw / POZYCJA * 100
+        t_proc.set_text(f"{pl(pr, 2 if pr < 1 else 1)}% pozycji")
+        # pulsowanie kwoty na końcu każdego etapu
+        p = max((np.exp(-((t - t1) / 0.15) ** 2) for t0, t1, *_ in ETAPY), default=0)
+        t_kw.set_fontsize(96 * (1 + 0.08 * p))
+        xs = X0 + (X1 - X0) * (np.arange(n) + 0.5) / N_MAX
+        noce.set_segments([[(x, YP - 0.22), (x, YP + 0.22)] for x in xs[::max(1, n // 900)]])
+
+    return sc, update, 9.0
+
+
 def a_trzymanie_spadki(D):
     """„Tyle że trzymanie też ma swoją cenę: przesiedzisz całe spadki, a na CFD za każdą noc płacisz swap.”
     S&P 500 kup i trzymaj (^GSPC, okres badania): kiedy linia przechodzi przez spadek o ponad 20% od szczytu,
@@ -5485,6 +5537,7 @@ SCENY = [
     Anim("5_02b_nikkei_schody_przeszlosc", a_nikkei, "5. Rada 2 (27.12): „…siła schodów opisuje przeszłość… Nikkei "
          "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
          "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),
+    Anim("5_03a1_swap_ile", a_swap_ile, "5. „…a na CFD za każdą noc płacisz swap.” (po 5_03a): ile to jest na przykładzie long 10 000 $, swap 6,5% rocznie: 1 noc, 1 rok (2,4–4 s), 10 lat (5,2–7,2 s)"),
     Anim("5_03b_jeden_wykres", a_jeden_wykres, "5. „Skoro na 46 rynkach i 35 latach… na jednym wykresie tym bardziej tego nie zobaczysz.”: siatka rynków, „REGUŁA = MONETA” (1,9 s), zostaje jeden wykres i „?” (5,6 s)"),
     Anim("5_03c_trzymanie_wiecej", a_trzymanie_wiecej, "5. „Zwykłe trzymanie longów dawało więcej.”: słupki % rocznie, reguła funduszy i zawsze long", "tsmom_podsumowanie.csv"),
     Anim("5_03a_trzymanie_spadki", a_trzymanie_spadki, "5. Rada 3 (27.12): „Tyle że trzymanie też ma swoją cenę: "

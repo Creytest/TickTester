@@ -196,6 +196,8 @@ DOKLADNE = {
     "A ILE ZAROBIŁYBY": "AND HOW MUCH WOULD",
     "LOSOWE WEJŚCIA?": "RANDOM ENTRIES MAKE?",
     "NASTĘPNY ODCINEK": "NEXT EPISODE",
+    "PRZESZŁOŚĆ": "PAST",
+    "PRZYSZŁOŚĆ": "FUTURE",
     "powód: trend spadkowy": "reason: downtrend",
     "lepszy powód?": "a better reason?",
     "losowe shorty": "random shorts",

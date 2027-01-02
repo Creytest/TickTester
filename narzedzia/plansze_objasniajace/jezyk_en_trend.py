@@ -196,6 +196,8 @@ DOKLADNE = {
     "A ILE ZAROBIŁYBY": "AND HOW MUCH WOULD",
     "LOSOWE WEJŚCIA?": "RANDOM ENTRIES MAKE?",
     "NASTĘPNY ODCINEK": "NEXT EPISODE",
+    "zysk roczny": "return per year",
+    "prawie wszystkie wyniki": "almost all results",
     "BADANIE": "THE STUDY",
     "MOJE DANE": "MY DATA",
     "kontrakty futures": "futures contracts",
@@ -236,6 +238,8 @@ DOKLADNE = {
 _MIES = r"(\d{4}-\d{2}-\d{2})"
 
 WZORCE = [   # regex na cały napis (liczby już po angielsku: 3.4, 4,850)
+    (r"średnio ([\d.−]+)%", r"on average \1%"),
+    (r"nasze ([\d.−]+)%", r"our \1%"),
     (r"([\d,]+) noc(?:y)?", lambda m: f"{m[1]} {_l(m[1], 'night', 'nights')}"),
     (r"([\d.]+)% pozycji", r"\1% of the position"),
     (r"−([\d.,]+) \$", r"−$\1"),

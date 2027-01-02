@@ -5136,6 +5136,94 @@ def a_trzymanie_wiecej(D):
     return sc, update, 5.5
 
 
+def a_moneta_rozklad(D):
+    """„Na wykresach z monety reguła zarabiała średnio 7% rocznie, a prawie wszystkie wyniki mieszczą się między
+    0 a 14%. Nasze 10% też jest w tym zakresie, więc mamy kolejny remis.”: chmura wyników reguły na wykresach
+    z monety (kropki rozłożone jak pas z tsmom_podsumowanie.csv), linia średniej z podpisem, klamra zakresu
+    „prawie wszystkie wyniki”, potem żółta kropka „nasze X%” wjeżdża w zakres i pieczątka werdyktu."""
+    w = ts_wynik(ts_wiersz(D.ts(), TS_MONETA))
+    real, sr, dol, gora = w.wynik, w.srodek, w.dol, w.gora
+    sc = Scena(dane=True)
+    ax = sc.ax
+    wart = [0.0, real, dol, gora]
+    krok = 5 if max(wart) - min(wart) > 12 else 2
+    lo = krok * np.floor((min(wart) - 4) / krok)
+    hi = krok * np.ceil((max(wart) + 4) / krok)
+    Y0, Y1, XA, XB = 1.35, 7.0, 1.9, 14.6
+    fy = lambda v: Y0 + (Y1 - Y0) * (np.asarray(v, float) - lo) / (hi - lo)  # noqa: E731
+    osie = []
+    for v in np.arange(lo, hi + 0.01, krok):
+        osie.append(ax.plot([XA, XB], [fy(v)] * 2, color="#1F242B" if v else DIM, lw=1.2 if v else 2, zorder=0)[0])
+        osie.append(sc.tekst(XA - 0.15, fy(v), f"{pl(v, 0)}%", 18, GREY, "Inter", ha="right"))
+    osie.append(sc.tekst(0.45, (Y0 + Y1) / 2, "zysk roczny", 18, GREY, "Inter", rotation=90))
+    sc.tekst(W / 2, 8.3, "TA SAMA REGUŁA NA WYKRESACH Z MONETY", 40)
+    podt = sc.tekst(W / 2, 7.6, "każda kropka to jeden zestaw wykresów z monety, po jednym na każdy rynek", 20, GREY,
+                    "Inter", alpha=0)
+    # chmura: 95% wyników w [dol, gora], ok. 2,5% poza każdą krawędzią
+    rng = np.random.default_rng(3)
+    N = 260
+    sig = max((gora - dol) / 3.92, 0.1)
+    vals = np.sort(rng.normal((dol + gora) / 2, sig, N))
+    vals += sr - vals.mean()
+    XC, SZ = 6.6, 2.3
+    gx = XC + rng.uniform(-SZ, SZ, N)
+    order = rng.permutation(N)
+    chmura = ax.scatter(gx, fy(vals), s=64, c=[(0, 0, 0, 0)] * N, lw=0, zorder=2)
+    # średnia
+    sr_ln, = ax.plot([XC - SZ - 0.3, XC + SZ + 0.3], [fy(sr)] * 2, color=FG, lw=3, alpha=0, zorder=3)
+    sr_t = sc.tekst(XC - SZ - 0.45, fy(sr), f"średnio {pl(sr)}%", 26, FG, "Inter", "semibold", ha="right", alpha=0)
+    # klamra zakresu
+    XK = XC + SZ + 0.7
+    klamra, = ax.plot([], [], color=YELLOW, lw=3.5, zorder=4, solid_capstyle="butt")
+    pas = Rectangle((XC - SZ - 0.3, fy(dol)), 2 * SZ + 0.6, fy(gora) - fy(dol), color=YELLOW, alpha=0, lw=0, zorder=1)
+    ax.add_patch(pas)
+    kl_t1 = sc.tekst(XK + 0.35, (fy(dol) + fy(gora)) / 2 + 0.3, "prawie wszystkie wyniki", 24, YELLOW, "Inter",
+                     "semibold", ha="left", alpha=0)
+    kl_t2 = sc.tekst(XK + 0.35, (fy(dol) + fy(gora)) / 2 - 0.3, f"{pl(dol, 0)} – {pl(gora, 0)}%", 44, YELLOW,
+                     ha="left", alpha=0)
+    # nasze X%
+    dot, = ax.plot([], [], "o", ms=30, color=YELLOW, mec=BG, mew=3, zorder=7)
+    val = sc.tekst(0, 0, f"nasze {pl(real, 0)}%", 34, FG, ha="left", alpha=0, zorder=8)
+    s, c = WERDYKT[w.stan]
+    st = Pieczatka(sc, W / 2, 0.55, s, c, 30)
+    T_CH, T_SR, T_KL, T_DOT, T_ST = (0.4, 2.2), 2.5, 3.9, 5.6, 7.6
+
+    def update(t):
+        for e in osie:
+            e.set_alpha(gladko(t, 0.1, 0.5))
+        k = int(N * lin(t, *T_CH))
+        al = np.zeros(N)
+        al[order[:k]] = 0.85 * (1 - 0.3 * gladko(t, T_KL, T_KL + 0.5))
+        cols = np.tile(np.array(matplotlib.colors.to_rgba(GREY)), (N, 1))
+        cols[:, 3] = al
+        chmura.set_facecolors(cols)
+        podt.set_alpha(gladko(t, 0.4, 0.9))
+        a = gladko(t, T_SR, T_SR + 0.4)
+        sr_ln.set_alpha(a)
+        sr_t.set_alpha(a)
+        u = gladko(t, T_KL, T_KL + 0.6)
+        if u > 0:
+            ym = (fy(dol) + fy(gora)) / 2
+            h = (fy(gora) - fy(dol)) / 2 * u
+            klamra.set_data([XK - 0.2, XK, XK, XK - 0.2], [ym - h, ym - h, ym + h, ym + h])
+        else:
+            klamra.set_data([], [])
+        pas.set_alpha(0.12 * u)
+        kl_t1.set_alpha(gladko(t, T_KL + 0.3, T_KL + 0.7))
+        kl_t2.set_alpha(gladko(t, T_KL + 0.3, T_KL + 0.7))
+        g = gladko(t, T_DOT, T_DOT + 1.0)
+        if t >= T_DOT:
+            x = XC + 0.3 * (1 - g) + (-0.0) * g
+            y = fy(hi) + (fy(real) - fy(hi)) * g
+            dot.set_data([x], [y])
+            val.set_position((x + 0.45, y))
+            val.set_alpha(g)
+        else:
+            dot.set_data([], [])
+            val.set_alpha(0)
+        st.pokaz(t, T_ST)
+
+    return sc, update, 10.0
 def a_futures_yahoo(D):
     """„Tutaj jedna uwaga: oni testowali kontrakty futures, ja mam indeksy i ETF-y z Yahoo Finance, więc
     porównanie jest przybliżone.”: dwie karty z podobnym (nie identycznym) wykresem: BADANIE (kontrakty
@@ -5587,6 +5675,7 @@ SCENY = [
     Anim("5_02b_nikkei_schody_przeszlosc", a_nikkei, "5. Rada 2 (27.12): „…siła schodów opisuje przeszłość… Nikkei "
          "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
          "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),
+    Anim("4_09b_moneta_rozklad", a_moneta_rozklad, "4. „Na wykresach z monety reguła zarabiała średnio 7%… między 0 a 14%. Nasze 10%… kolejny remis.”: chmura wyników z monety, średnia (2,5 s), zakres (3,9 s), nasze X% (5,6 s), pieczątka (7,6 s)", "tsmom_podsumowanie.csv"),
     Anim("4_08b_futures_yahoo", a_futures_yahoo, "4. „Tutaj jedna uwaga: oni testowali kontrakty futures, ja mam indeksy i ETF-y z Yahoo Finance…”: BADANIE vs MOJE DANE, „≈” (2,6 s), nałożenie wykresów, „porównanie przybliżone” (4,4 s)"),
     Anim("5_03a1_swap_ile", a_swap_ile, "5. „…a na CFD za każdą noc płacisz swap.” (po 5_03a): ile to jest na przykładzie long 10 000 $, swap 6,5% rocznie: 1 noc, 1 rok (2,4–4 s), 10 lat (5,2–7,2 s)"),
     Anim("5_03b_jeden_wykres", a_jeden_wykres, "5. „Skoro na 46 rynkach i 35 latach… na jednym wykresie tym bardziej tego nie zobaczysz.”: siatka rynków, „REGUŁA = MONETA” (1,9 s), zostaje jeden wykres i „?” (5,6 s)"),

@@ -5224,6 +5224,54 @@ def a_moneta_rozklad(D):
         st.pokaz(t, T_ST)
 
     return sc, update, 10.0
+def a_futures_yahoo(D):
+    """„Tutaj jedna uwaga: oni testowali kontrakty futures, ja mam indeksy i ETF-y z Yahoo Finance, więc
+    porównanie jest przybliżone.”: dwie karty z podobnym (nie identycznym) wykresem: BADANIE (kontrakty
+    futures) i MOJE DANE (indeksy i ETF-y, Yahoo Finance), między nimi żółte „≈”, na końcu wykres z prawej
+    nakłada się półprzezroczyście na lewy. Ilustracja."""
+    rng = np.random.default_rng(5)
+    sc = Scena()
+    ax = sc.ax
+    CW, CH, CY = 5.6, 4.2, 4.5
+    XL, XR = 4.2, 11.8
+    m = 160
+    baza = np.cumsum(rng.normal(0.02, 0.1, m))
+    druga = baza + np.cumsum(rng.normal(0.004, 0.035, m))
+    lo, hi = min(baza.min(), druga.min()), max(baza.max(), druga.max())
+    def xy(xc, v):
+        xs = xc - CW / 2 + 0.35 + (CW - 0.7) * np.linspace(0, 1, m)
+        ys = CY - CH / 2 + 0.45 + (CH - 1.5) * (v - lo) / (hi - lo)
+        return xs, ys
+    karty = []
+    for xc, v, tyt, pod, kol in ((XL, baza, "BADANIE", "kontrakty futures", FG),
+                                 (XR, druga, "MOJE DANE", "indeksy i ETF-y · Yahoo Finance", YELLOW)):
+        r = Rectangle((xc - CW / 2, CY - CH / 2), CW, CH, fc="#151A20", ec="#252B33", lw=2, alpha=0, zorder=1)
+        ax.add_patch(r)
+        li = Linia(ax, *xy(xc, v), color=kol, lw=2.6, zorder=3)
+        t1 = sc.tekst(xc, CY + CH / 2 + 0.55, tyt, 44, alpha=0)
+        t2 = sc.tekst(xc, CY - CH / 2 - 0.5, pod, 26, GREY, "Inter", "semibold", alpha=0)
+        karty.append((r, li, t1, t2))
+    duch, = ax.plot(*xy(XL, druga), color=YELLOW, lw=2.2, alpha=0, zorder=4)
+    rowna = sc.tekst(W / 2, CY, "≈", 120, YELLOW, "Inter", "bold", alpha=0)
+    dol = sc.tekst(W / 2, 0.9, "porównanie przybliżone", 34, FG, "Inter", "semibold", alpha=0)
+    opis = sc.tekst(W / 2, 0.3, "ilustracja", 18, GREY, "Inter", alpha=0)
+    T_K = (0.2, 1.3)
+    T_ROWNA, T_DUCH, T_DOL = 2.6, 3.4, 4.4
+
+    def update(t):
+        for (r, li, t1, t2), t0 in zip(karty, T_K):
+            a = gladko(t, t0, t0 + 0.4)
+            r.set_alpha(a)
+            t1.set_alpha(a)
+            t2.set_alpha(gladko(t, t0 + 0.3, t0 + 0.7))
+            li.do(lin(t, t0 + 0.2, t0 + 1.2))
+        rowna.set_alpha(gladko(t, T_ROWNA, T_ROWNA + 0.3))
+        rowna.set_fontsize(120 * (1 + 0.35 * (1 - lin(t, T_ROWNA, T_ROWNA + 0.3)) ** 2))
+        duch.set_alpha(0.8 * gladko(t, T_DUCH, T_DUCH + 0.6))
+        dol.set_alpha(gladko(t, T_DOL, T_DOL + 0.4))
+        opis.set_alpha(gladko(t, 0.5, 1.0))
+
+    return sc, update, 6.5
 
 
 def a_nikkei(D):
@@ -5628,6 +5676,7 @@ SCENY = [
          "po 1989 roku spadał i stał w miejscu przez dekady”: Nikkei od 1965, schody do 1989, potem spadek "
          "i lata do powrotu na szczyt", "świece N225 (Yahoo ^N225 od 1965, pobierane same)"),
     Anim("4_09b_moneta_rozklad", a_moneta_rozklad, "4. „Na wykresach z monety reguła zarabiała średnio 7%… między 0 a 14%. Nasze 10%… kolejny remis.”: chmura wyników z monety, średnia (2,5 s), zakres (3,9 s), nasze X% (5,6 s), pieczątka (7,6 s)", "tsmom_podsumowanie.csv"),
+    Anim("4_08b_futures_yahoo", a_futures_yahoo, "4. „Tutaj jedna uwaga: oni testowali kontrakty futures, ja mam indeksy i ETF-y z Yahoo Finance…”: BADANIE vs MOJE DANE, „≈” (2,6 s), nałożenie wykresów, „porównanie przybliżone” (4,4 s)"),
     Anim("5_03a1_swap_ile", a_swap_ile, "5. „…a na CFD za każdą noc płacisz swap.” (po 5_03a): ile to jest na przykładzie long 10 000 $, swap 6,5% rocznie: 1 noc, 1 rok (2,4–4 s), 10 lat (5,2–7,2 s)"),
     Anim("5_03b_jeden_wykres", a_jeden_wykres, "5. „Skoro na 46 rynkach i 35 latach… na jednym wykresie tym bardziej tego nie zobaczysz.”: siatka rynków, „REGUŁA = MONETA” (1,9 s), zostaje jeden wykres i „?” (5,6 s)"),
     Anim("5_03c_trzymanie_wiecej", a_trzymanie_wiecej, "5. „Zwykłe trzymanie longów dawało więcej.”: słupki % rocznie, reguła funduszy i zawsze long", "tsmom_podsumowanie.csv"),

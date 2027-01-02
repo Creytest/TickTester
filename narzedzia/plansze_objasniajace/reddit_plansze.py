@@ -16,7 +16,7 @@ from matplotlib.patches import Rectangle
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tiktok_plansze import (BG, FG, GREEN, RED, GREY, DIM, PANEL, BLUE, YELLOW, Seg, figure, path,  # noqa: E402
-                            bars_from, ylim_of, ema, rsi, cross_up, cross_dn, HERE)
+                            bars_from, ylim_of, ema, sma, rsi, cross_up, cross_dn, HERE)
 import matplotlib.pyplot as plt  # noqa: E402
 
 ARGS = sys.argv[1:]
@@ -519,7 +519,49 @@ def holy_grail():
     save(fig, "HolyGrail")
 
 
-ALL = [rsi_90, second_entry, renko, ema9_19, moc_moo, gold_thu_fri, ath_atr, ibs_gold, holy_grail]
+# ───────────────────────── EMA/SMA Pullback ─────────────────────────
+def ema_sma_pullback():
+    H, n = 40, 30
+    # równy trend w górę, krótkie cofnięcie pod EMA 10 (nad SMA 20), potem odbicie
+    cl = path([(0, 96), (H - 4, 100), (H + 9, 103.6), (H + 10, 101.8), (H + 11, 101.95), (H + 12, 103.9),
+               (H + 18, 105.6), (H + 29, 107)], H + n, 0.08)
+    Ball = bars_from(cl, wick=0.35)
+    e10, s20 = ema(cl, 10), sma(cl, 20)
+    B, e, m = Ball[H:], e10[H:], s20[H:]
+    # kupno: poprzednia świeca close > EMA > SMA, obie średnie nie niższe niż świecę wcześniej,
+    # ta świeca SMA < close < EMA (strategies/reddit/EMA_SMA_Pullback.py)
+    SIG = next(i for i in range(2, n) if B[i - 1][3] > e[i - 1] > m[i - 1] and e[i - 1] >= e[i - 2]
+               and m[i - 1] >= m[i - 2] and m[i] < B[i][3] < e[i])
+    EXIT = next(i for i in range(SIG + 1, n) if B[i][3] > e[i] and B[i][3] > B[i - 1][1])
+    n = min(EXIT + 4, n)
+    lo, hi = ylim_of(B, n, extra=m[:n], pad=0.1)
+    lo -= (hi - lo) * 0.08
+
+    fig = figure()
+    s = Seg(fig, 0, "1. TREND: CENA > EMA 10 > SMA 20", "Obie średnie rosną albo stoją.\nTylko long.", n, (lo, hi))
+    s.candles(B, SIG)
+    s.line(e, SIG, YELLOW, label="EMA 10")
+    s.line(m, SIG, BLUE, label="SMA 20")
+
+    s = Seg(fig, 1, "2. ZAMKNIĘCIE MIĘDZY ŚREDNIMI = LONG", "Cofnięcie: świeca zamyka się pod EMA 10,\nale nad SMA 20. Kupno na jej zamknięciu.", n, (lo, hi))
+    s.candles(B, SIG + 1, {SIG: RED})
+    s.line(e, SIG + 1, YELLOW)
+    s.line(m, SIG + 1, BLUE)
+    s.entry(SIG, B[SIG][3], GREEN, "long")
+
+    s = Seg(fig, 2, "3. WYJŚCIE: NAD EMA I NAD HIGH", "Zamknięcie nad EMA 10 i nad high\npoprzedniej świecy. Bez SL i TP.", n, (lo, hi))
+    s.candles(B, n, {SIG: RED, EXIT: GREEN})
+    s.line(e, n, YELLOW)
+    s.line(m, n, BLUE)
+    s.level(B[EXIT - 1][1], EXIT - 1.5, EXIT - 0.5, FG)
+    dot(s, SIG, B[SIG][3], GREEN)
+    s.exit(EXIT, B[EXIT][3], GREEN, "wyjście")
+    s.note("100% kapitału w pozycji (autor nie podaje stop lossa)", y=lo)
+    save(fig, "EMA_SMA_Pullback")
+
+
+ALL = [rsi_90, second_entry, renko, ema9_19, moc_moo, ema_sma_pullback, gold_thu_fri, ath_atr, ibs_gold,
+       holy_grail]
 
 if __name__ == "__main__":
     wybrane = [fn for fn in ALL if not ARGS or fn.__name__ in ARGS]
